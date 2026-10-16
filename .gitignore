@@ -1,0 +1,14 @@
+# Cada pessoa tem o seu: aponta para a pasta de projetos do próprio computador.
+.claude/central.json
+
+# Configurações e conversas locais do Claude
+.claude/settings.local.json
+.claude/*.backup*
+
+# Lixo comum
+node_modules/
+__pycache__/
+*.pyc
+.env
+.env.*
+*.log

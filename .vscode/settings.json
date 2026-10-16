@@ -1,0 +1,23 @@
+{
+  // Tira as marcas de uma conversa do Claude que a janela possa ter herdado.
+  // Sem isso, a central acha que é uma conversa filha e não salva o histórico.
+  "terminal.integrated.env.windows": {
+    "CLAUDECODE": null,
+    "CLAUDE_CODE_CHILD_SESSION": null,
+    "CLAUDE_CODE_SESSION_ID": null,
+    "CLAUDE_CODE_SESSION_ATTENDED": null,
+    "CLAUDE_CODE_ENTRYPOINT": null,
+    "CLAUDE_CODE_EXECPATH": null,
+    "CLAUDE_CODE_MESSAGING_SOCKET": null,
+    "CLAUDE_CODE_MESSAGING_TOKEN": null,
+    "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": null,
+    "CLAUDE_CODE_ENABLE_TASKS": null,
+    "CLAUDE_CODE_EMIT_STARTUP_TIMING": null,
+    "CLAUDE_CODE_QUESTION_PREVIEW_FORMAT": null,
+    "CLAUDE_AGENT_SDK_VERSION": null,
+    "CLAUDE_PID": null,
+    "CLAUDE_EFFORT": null,
+    "TRACEPARENT": null,
+    "TRACESTATE": null
+  }
+}

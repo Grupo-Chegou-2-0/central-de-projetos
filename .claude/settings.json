@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "meus-mods": {
+      "source": {
+        "source": "github",
+        "repo": "Grupo-Chegou-Geral/central-de-projetos"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "central@meus-mods": true
+  }
+}

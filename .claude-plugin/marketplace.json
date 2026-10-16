@@ -1,0 +1,11 @@
+{
+  "name": "meus-mods",
+  "owner": { "name": "Vinícius Darlan" },
+  "plugins": [
+    {
+      "name": "central",
+      "source": "./central",
+      "description": "Central de projetos: manda pedidos para o Claude de cada projeto, mostra o uso restante do plano e sugere o modelo mais barato que resolve."
+    }
+  ]
+}
