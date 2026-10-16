@@ -37,5 +37,4 @@ Para pegar as novidades do mod e das regras, entre na pasta "Central de Projetos
 
 ## Observações
 
-- As regras da central (arquivo CLAUDE.md) e as mensagens do mod falam com o "Vinícius". O mod funciona igual para qualquer pessoa, mas o texto ainda cita esse nome.
 - Nenhuma senha ou chave fica neste repositório. Não coloque nenhuma aqui.

@@ -57,7 +57,7 @@ test('o painel mostra as três partes e o botão troca o modo', async ($, on) =>
 test('na central, editar arquivo de projeto é recusado', async $ => {
   const r = await $.tool.call({
     tool: 'Edit',
-    file_path: 'C:/Users/Vinic/OneDrive/Documentos/Programação/qualquer/arquivo.ts',
+    file_path: 'C:/Users/SEU-USUARIO/Documentos/Programação/qualquer/arquivo.ts',
     old_string: 'a',
     new_string: 'b',
   })

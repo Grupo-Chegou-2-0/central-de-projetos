@@ -7,7 +7,7 @@ import { desenharSala } from './sala'
 // A pasta dos projetos. Cada subpasta é um projeto, as novas entram sozinhas.
 // Cada central pode cuidar de outra pasta: ela diz qual no arquivo
 // .claude/central.json da pasta dela ({ "nome": "...", "raiz": "..." }).
-const RAIZ_PADRAO = 'C:/Users/Vinic/OneDrive/Documentos/Programação'
+const RAIZ_PADRAO = 'C:/Users/SEU-USUARIO/Documentos/Programação'
 const NOME_PADRAO = 'Central de Projetos'
 
 const trabalhos = atom({ plugin: 'central', key: 'trabalhos' } as const, [])
@@ -64,11 +64,11 @@ const AVISO_PROXIMOS = [
 
 const SISTEMA_PROXIMOS = `Você sugere os próximos passos de um trabalho feito com o Claude Code, para um dono de negócio que não é programador.
 Leia o pedido e a resposta e sugira até 3 próximos passos concretos que melhorariam o resultado.
-Cada passo é um pedido curto (até 12 palavras), em português, escrito como o Vinícius pediria ao Claude.
+Cada passo é um pedido curto (até 12 palavras), em português, escrito como o usuário pediria ao Claude.
 Responda só com JSON, sem mais nada: {"passos":["...","..."]}`
 
-const SISTEMA_MELHORADOR = `Você reescreve pedidos que o Vinícius vai mandar ao Claude Code, para que saiam melhores na primeira tentativa.
-O Vinícius não é programador: ele diz o que quer, não como fazer.
+const SISTEMA_MELHORADOR = `Você reescreve pedidos que o usuário vai mandar ao Claude Code, para que saiam melhores na primeira tentativa.
+O usuário pode não ser programador: ele diz o que quer, não como fazer.
 Reescreva o pedido em português, na voz dele (primeira pessoa), mantendo a intenção e sem inventar requisitos.
 Deixe claro: o objetivo; o contexto que importa (use o do projeto, se vier); o que deve ser entregue e como saber que ficou pronto; e as decisões grandes que o Claude deve perguntar antes de fazer, em vez de decidir sozinho.
 Seja curto: no máximo uns 12 linhas. Sem títulos em markdown. Responda só com o pedido reescrito.`
@@ -92,7 +92,7 @@ const pedidoDeMelhora = (rascunho: string, projeto: string | null, instrucoes: s
   prompt: [
     projeto ? `Projeto: ${projeto}` : 'Nenhum projeto escolhido.',
     instrucoes ? `Instruções do projeto (trecho):\n${instrucoes}` : '',
-    `Pedido do Vinícius:\n${rascunho}`,
+    `Pedido do usuário:\n${rascunho}`,
   ]
     .filter(Boolean)
     .join('\n\n'),
@@ -139,7 +139,7 @@ const FALA_DA_CHAMADA: Record<Chamada['estado'], string> = {
 const avisoDaChamada = (atual: string | null) =>
   [
     '<chamada_de_voz>',
-    'O Vinícius está numa chamada de voz com você. A próxima mensagem foi falada e transcrita, então pode ter palavras trocadas: entenda pelo sentido.',
+    'O usuário está numa chamada de voz com você. A próxima mensagem foi falada e transcrita, então pode ter palavras trocadas: entenda pelo sentido.',
     'Sua resposta vai ser lida em voz alta: responda curto, em frases faladas, sem listas, sem tabelas, sem código e sem formatação.',
     atual ? `O projeto escolhido no painel é ${atual}.` : '',
     '</chamada_de_voz>',
@@ -278,11 +278,11 @@ const FINAL_DO_PREFACIO = [
   'Pedido:',
 ]
 
-const PREFACIO = ['[Pedido enviado pela Central de Projetos do Vinícius]', ...FINAL_DO_PREFACIO].join('\n')
+const PREFACIO = ['[Pedido enviado pela Central de Projetos]', ...FINAL_DO_PREFACIO].join('\n')
 
 const prefacioParalelo = (copia: string, pasta: string) =>
   [
-    '[Pedido enviado pela Central de Projetos do Vinícius, para um agente paralelo]',
+    '[Pedido enviado pela Central de Projetos, para um agente paralelo]',
     'Outro agente está trabalhando neste projeto agora. Você está numa cópia separada do projeto, criada só para este pedido:',
     copia,
     `Mexa só nos arquivos desta pasta. Não mexa na pasta original do projeto (${pasta}).`,
@@ -409,9 +409,9 @@ const rodape = (
 const comRodape = (linha: string) =>
   `<rodape_central>${linha}</rodape_central>\nTermine a resposta com uma linha separada: "— " seguido do texto de rodape_central, sem mudar nada.`
 
-// Diz ao modelo da central qual projeto o Vinícius escolheu no painel.
+// Diz ao modelo da central qual projeto o usuário escolheu no painel.
 const avisoDoProjeto = (atual: string) =>
-  `<projeto_selecionado>${atual}</projeto_selecionado>\nO Vinícius escolheu o projeto ${atual} no painel. Pedido que não cita outro projeto vai para ele.`
+  `<projeto_selecionado>${atual}</projeto_selecionado>\nO usuário escolheu o projeto ${atual} no painel. Pedido que não cita outro projeto vai para ele.`
 
 const ordenarNomes = (nomes: string[]) =>
   [...nomes].sort((a, b) => normalizar(a).localeCompare(normalizar(b)))
@@ -455,7 +455,7 @@ export const register: Register = on => {
   // e o do turno em andamento.
   let modeloPedido: string | undefined
   let turno: { id: string; modelo?: string } | undefined
-  // A chamada de voz: se o Vinícius quer ela ligada, o ouvido que está rodando
+  // A chamada de voz: se o usuário quer ela ligada, o ouvido que está rodando
   // e as respostas que esperam para ser faladas.
   let querChamada = false
   let ouvido: { parar: () => void } | undefined
@@ -474,7 +474,7 @@ export const register: Register = on => {
   }
   const paraFalar: string[] = []
   let isFalando = false
-  // O último pedido do Vinícius, para os próximos passos saberem do que se trata.
+  // O último pedido do usuário, para os próximos passos saberem do que se trata.
   let ultimoPedido = ''
   // Respostas que esperam os próximos passos serem sugeridos.
   const paraSugerirPassos: { pedido: string; resposta: string }[] = []
@@ -498,7 +498,7 @@ export const register: Register = on => {
 
     // O claude.exe mais novo da extensão do VS Code; senão o do npm; senão o do PATH.
     let claude = 'claude'
-    const casa = ((await $.env.get('USERPROFILE')) ?? 'C:/Users/Vinic').replaceAll('\\', '/')
+    const casa = ((await $.env.get('USERPROFILE')) ?? 'C:/Users/SEU-USUARIO').replaceAll('\\', '/')
     const extensoes = `${casa}/.vscode/extensions`
     if (await $.fs.exists(extensoes)) {
       const nomes = (await $.fs.list(extensoes))
@@ -533,7 +533,7 @@ export const register: Register = on => {
       $.process.run(['cmd', '/c', 'del', '/f', '/q', comBarrasDoWindows(caminho)]).catch(() => undefined)
 
     // Uma foto do projeto do jeito que está agora, com o que ainda não foi salvo
-    // no git e os arquivos novos, sem mexer no que o Vinícius tem preparado.
+    // no git e os arquivos novos, sem mexer no que o usuário tem preparado.
     const fotografar = async (topo: string, arquivoDoIndice: string, mensagem: string) => {
       const env = { GIT_INDEX_FILE: arquivoDoIndice }
       try {
@@ -568,7 +568,7 @@ export const register: Register = on => {
       if (atual && !nomes.includes(atual)) await update($, projetoAtual, () => null)
     }
 
-    // Manda a mensagem que faz a central repassar o resultado ao Vinícius.
+    // Manda a mensagem que faz a central repassar o resultado ao usuário.
     const repassar = async (texto: string) => {
       const isSemTela = (await $.session.surfaces()).length === 0
       const linha = isSemTela
@@ -673,7 +673,7 @@ export const register: Register = on => {
     }
 
     const textoDeFalha = (nome: string, resumo: string, resposta: string | undefined, erros: string) =>
-      `[Falha no projeto ${nome}] O pedido "${resumo}" não terminou.\n\nÚltima resposta: ${resposta ?? '(nenhuma)'}\nSaída de erro: ${erros.trim() || '(nenhuma)'}\n\nDiga ao Vinícius o efeito prático, sem detalhe técnico.`
+      `[Falha no projeto ${nome}] O pedido "${resumo}" não terminou.\n\nÚltima resposta: ${resposta ?? '(nenhuma)'}\nSaída de erro: ${erros.trim() || '(nenhuma)'}\n\nDiga ao usuário o efeito prático, sem detalhe técnico.`
 
     // O agente principal: roda na pasta original e continua a conversa do projeto.
     const rodar = async (item: Pedido) => {
@@ -701,7 +701,7 @@ export const register: Register = on => {
           avisar(trabalho.nome, r.estado === 'pronto' ? 'Terminou o pedido.' : 'O pedido não terminou.')
           await repassar(
             r.estado === 'pronto'
-              ? `[Resposta do projeto ${trabalho.nome}] O Claude do projeto terminou o pedido "${trabalho.resumo}". Resposta dele:\n\n${r.resposta}\n\nRepasse isso ao Vinícius.`
+              ? `[Resposta do projeto ${trabalho.nome}] O Claude do projeto terminou o pedido "${trabalho.resumo}". Resposta dele:\n\n${r.resposta}\n\nRepasse isso ao usuário.`
               : textoDeFalha(trabalho.nome, trabalho.resumo, r.resposta, r.erros),
           )
         }
@@ -793,7 +793,7 @@ export const register: Register = on => {
         : 'Ele não mudou nenhum arquivo.'
       await repassar(
         r.estado === 'pronto'
-          ? `[Resposta do projeto ${trabalho.nome}, agente paralelo] Um agente paralelo terminou o pedido "${trabalho.resumo}" numa cópia separada do projeto. Resposta dele:\n\n${r.resposta}\n\n${depois}\n\nRepasse isso ao Vinícius.`
+          ? `[Resposta do projeto ${trabalho.nome}, agente paralelo] Um agente paralelo terminou o pedido "${trabalho.resumo}" numa cópia separada do projeto. Resposta dele:\n\n${r.resposta}\n\n${depois}\n\nRepasse isso ao usuário.`
           : textoDeFalha(trabalho.nome, trabalho.resumo, r.resposta, r.erros) + `\n${depois}`,
       )
     }
@@ -833,7 +833,7 @@ export const register: Register = on => {
         await update($, atividade, anotar(trabalho.id, '🔀 mudanças juntadas ao projeto'))
         try {
           await repassar(
-            `[Junção no projeto ${trabalho.nome}] As mudanças do agente paralelo (pedido "${trabalho.resumo}") foram juntadas ao projeto sem conflito. Avise o Vinícius em uma linha.`,
+            `[Junção no projeto ${trabalho.nome}] As mudanças do agente paralelo (pedido "${trabalho.resumo}") foram juntadas ao projeto sem conflito. Avise o usuário em uma linha.`,
           )
         } finally {
           proximoDaFila(trabalho.pasta)
@@ -1051,7 +1051,7 @@ export const register: Register = on => {
           projeto: { type: 'string', description: 'Nome da pasta do projeto (ex.: hub-criativos) ou o caminho inteiro. Deixe vazio para usar o projeto escolhido no painel.' },
           pedido: { type: 'string', description: 'O pedido completo, com o contexto que o Claude do projeto precisa. Ele não vê esta conversa.' },
           em_paralelo: { type: 'boolean', description: 'true para, se o projeto estiver ocupado, rodar outro agente ao mesmo tempo numa cópia separada do projeto; as mudanças dele são juntadas ao projeto no fim. Use quando o pedido não depende do que já está em andamento. O agente paralelo começa sem a conversa anterior do projeto.' },
-          modelo: { type: 'string', enum: ['haiku', 'sonnet', 'opus', 'fable'], description: 'Só quando o Vinícius pedir um modelo. Sem isso, usa o padrão do projeto.' },
+          modelo: { type: 'string', enum: ['haiku', 'sonnet', 'opus', 'fable'], description: 'Só quando o usuário pedir um modelo. Sem isso, usa o padrão do projeto.' },
           nova_conversa: { type: 'boolean', description: 'true para começar uma conversa nova no projeto em vez de continuar a anterior.' },
         },
         required: ['pedido'],
@@ -1061,7 +1061,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'selecionar_projeto',
       description:
-        'Escolhe o projeto em que o Vinícius vai trabalhar agora, o mesmo que clicar nele no painel. Depois disso, pedidos sem projeto citado vão para ele. Projeto vazio tira a escolha.',
+        'Escolhe o projeto em que o usuário vai trabalhar agora, o mesmo que clicar nele no painel. Depois disso, pedidos sem projeto citado vão para ele. Projeto vazio tira a escolha.',
       inputSchema: {
         type: 'object',
         properties: { projeto: { type: 'string', description: 'Nome da pasta do projeto, ou vazio para tirar a escolha.' } },
@@ -1071,7 +1071,7 @@ export const register: Register = on => {
     })
     await $.tool.register({
       name: 'listar_projetos',
-      description: 'Lista os projetos do Vinícius (nome e pasta) e diz quais estão trabalhando agora.',
+      description: 'Lista os projetos do usuário (nome e pasta) e diz quais estão trabalhando agora.',
       isDeferred: false,
     })
     await $.tool.register({
@@ -1097,7 +1097,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'finalizar_agentes',
       description:
-        'Tira da sala os agentes que já terminaram, quando o Vinícius disser que já viu ou finalizou. Com `projeto`, só os daquele projeto. Não mexe em quem ainda trabalha nem em quem espera para juntar as mudanças.',
+        'Tira da sala os agentes que já terminaram, quando o usuário disser que já viu ou finalizou. Com `projeto`, só os daquele projeto. Não mexe em quem ainda trabalha nem em quem espera para juntar as mudanças.',
       inputSchema: {
         type: 'object',
         properties: { projeto: { type: 'string', description: 'Nome da pasta do projeto. Vazio para todos os que terminaram.' } },
@@ -1107,7 +1107,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'chamada',
       description:
-        'Liga ou desliga a chamada de voz: com ela ligada, a central ouve o Vinícius pelo microfone e responde falando. Use quando ele pedir para ligar ou desligar a chamada.',
+        'Liga ou desliga a chamada de voz: com ela ligada, a central ouve o usuário pelo microfone e responde falando. Use quando ele pedir para ligar ou desligar a chamada.',
       inputSchema: {
         type: 'object',
         properties: { ligar: { type: 'boolean', description: 'true liga, false desliga.' } },
@@ -1118,7 +1118,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'configurar_audio',
       description:
-        'Mostra e troca o áudio da chamada de voz: o microfone, a saída de som e a voz. Chamada sem nada, só mostra o que está valendo e os aparelhos disponíveis. Use quando o Vinícius pedir para trocar microfone, fone, caixa de som ou voz.',
+        'Mostra e troca o áudio da chamada de voz: o microfone, a saída de som e a voz. Chamada sem nada, só mostra o que está valendo e os aparelhos disponíveis. Use quando o usuário pedir para trocar microfone, fone, caixa de som ou voz.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1319,7 +1319,7 @@ export const register: Register = on => {
     if (!entrada.pedido) return { deny: 'Faltou o pedido.' }
     const nomeDoProjeto = entrada.projeto?.trim() || (await read($, projetoAtual))
     if (!nomeDoProjeto) {
-      return { deny: 'Nenhum projeto foi citado nem escolhido no painel. Pergunte ao Vinícius qual é o projeto.' }
+      return { deny: 'Nenhum projeto foi citado nem escolhido no painel. Pergunte ao usuário qual é o projeto.' }
     }
 
     let achado: Projeto | { erro: string }
@@ -1355,7 +1355,7 @@ export const register: Register = on => {
 
     return {
       result: !isOcupado
-        ? `Pedido entregue ao Claude do projeto ${achado.nome}. Ele trabalha sozinho; a resposta chega aqui quando terminar. Não espere por ela: avise o Vinícius e siga.`
+        ? `Pedido entregue ao Claude do projeto ${achado.nome}. Ele trabalha sozinho; a resposta chega aqui quando terminar. Não espere por ela: avise o usuário e siga.`
         : isParalelo
           ? `O projeto ${achado.nome} já tem um agente trabalhando. Um agente paralelo começou numa cópia separada do projeto; quando terminar, as mudanças dele são juntadas ao projeto. A resposta chega aqui.`
           : `O projeto ${achado.nome} ainda está num pedido anterior. Este entrou na fila e começa logo depois. Se for independente do que está rodando, dá para mandar de novo com em_paralelo.`,
@@ -1721,7 +1721,7 @@ export const register: Register = on => {
       return { texto: ` ${MARCA[ultimo.estado]} ${detalhe}`, cor: COR_ESTADO[ultimo.estado] }
     }
 
-    // Quem terminou fica na sala até o Vinícius finalizar. Quem ainda espera
+    // Quem terminou fica na sala até o usuário finalizar. Quem ainda espera
     // para juntar as mudanças ao projeto não sai antes da hora.
     const finalizaveis = lista.filter(t => !ehAtivo(t) && t.nota !== 'esperando para juntar ao projeto')
     const finalizar = (ids: string[]) => async () => {
