@@ -12,6 +12,12 @@ export type Trabalho = {
   isParalelo: boolean
   // O que aconteceu depois: "juntado ao projeto", "sem mudanças"...
   nota: string
+  // Quando o agente fez a última coisa (milissegundos). Sem sinal por muito tempo = PARADO.
+  ultimaAtividade?: number
+  // Quando o agente começou (milissegundos), para a barra de progresso.
+  iniciadoEm?: number
+  // O agente terminou e a resposta dele espera uma resposta sua: o bonequinho dança.
+  aguardaVoce?: boolean
 }
 
 // O modelo mais barato que resolve o último pedido digitado.
@@ -75,6 +81,10 @@ declare module 'claude-code' {
       passoDaCentral: string
       // O melhorador de pedido está trabalhando.
       melhorando: boolean
+      // A central terminou e espera uma resposta sua: o bonequinho dança e a sala pisca.
+      aguardando: boolean
+      // Quanto levou cada pedido concluído, por pasta do projeto (ms, os últimos 10): a média da barra.
+      duracoes: Record<string, number[]>
     }
   }
 }

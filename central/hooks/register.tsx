@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Ajustes, Audio, Chamada, Janela, Modo, Sugestao, Trabalho } from '../types'
-import { desenharSala } from './sala'
+import { barraEmTexto, desenharSala, estaParado, minutosParado, pareceQuePergunta } from './sala'
 
 // A pasta dos projetos. Cada subpasta é um projeto, as novas entram sozinhas.
 // Cada central pode cuidar de outra pasta: ela diz qual no arquivo
@@ -24,6 +24,11 @@ const memoria = atom({ plugin: 'central', key: 'memoria' } as const, 0)
 const relogio = atom({ plugin: 'central', key: 'relogio' } as const, 0)
 const passoDaCentral = atom({ plugin: 'central', key: 'passoDaCentral' } as const, '')
 const melhorando = atom({ plugin: 'central', key: 'melhorando' } as const, false)
+// A central terminou e espera uma resposta sua: o bonequinho dança e a sala pisca.
+const aguardando = atom({ plugin: 'central', key: 'aguardando' } as const, false)
+// Quanto levou cada pedido concluído, por projeto: a média que a barra de progresso usa.
+const duracoes = atom({ plugin: 'central', key: 'duracoes' } as const, {} as Record<string, number[]>)
+const TAMANHO_DO_HISTORICO = 10
 
 // A explicação curta que aparece embaixo de cada função no painel.
 const EXPLICA = {
@@ -272,6 +277,9 @@ const descreverPasso = (ferramenta: string, entrada: Record<string, unknown>) =>
 const FINAL_DO_PREFACIO = [
   'Ele não está acompanhando esta conversa e não consegue responder no meio dela.',
   'Trabalhe até o fim por conta própria.',
+  'ATENÇÃO: esta sessão termina quando você dá a resposta final, e isso MATA qualquer ajudante (agente em segundo plano) que ainda esteja trabalhando.',
+  'Por isso: não entregue a produção a um ajudante em segundo plano e responda em seguida. Faça o trabalho você mesmo, ou espere o ajudante terminar antes de responder.',
+  'Se o trabalho for longo, faça em passos curtos e grave o progresso num arquivo (PROGRESSO.md) a cada passo, para uma sessão nova poder continuar.',
   'Se faltar uma decisão que só ele pode tomar, pare e diga exatamente qual é.',
   'No fim, responda curto: o que ficou pronto, o que não ficou e o que ele precisa fazer.',
   '',
@@ -555,12 +563,20 @@ export const register: Register = on => {
     // Relê a pasta Programação; o painel só redesenha quando a lista muda.
     const atualizarProjetos = async () => {
       if (!(await $.fs.exists(raiz))) return
-      const nomes = ordenarNomes(
-        (await $.fs.list(raiz))
-          .filter(item => item.kind === 'dir' && !item.name.startsWith('.'))
-          .filter(item => normalizar(`${raiz}/${item.name}`) !== normalizar(pastaDaCentral))
-          .map(item => item.name),
+      // Um atalho (junção do Windows) vem como "other": vale se levar a uma pasta.
+      const ehPasta = async (item: { name: string; kind: string; isLink?: boolean }) =>
+        item.kind === 'dir' ||
+        (item.isLink === true &&
+          (await $.fs.stat(`${raiz}/${item.name}`).then(
+            s => s.kind === 'dir',
+            () => false,
+          )))
+      const itens = (await $.fs.list(raiz)).filter(
+        item =>
+          !item.name.startsWith('.') && normalizar(`${raiz}/${item.name}`) !== normalizar(pastaDaCentral),
       )
+      const ehPastaCada = await Promise.all(itens.map(ehPasta))
+      const nomes = ordenarNomes(itens.filter((_, i) => ehPastaCada[i]).map(item => item.name))
       projetos = nomes.map(nome => ({ nome, pasta: `${raiz}/${nome}` }))
       const antes = await read($, nomesDosProjetos)
       if (antes.join('\n') !== nomes.join('\n')) await update($, nomesDosProjetos, () => nomes)
@@ -593,6 +609,15 @@ export const register: Register = on => {
       }
     }
 
+    // Guarda quanto levou o pedido, para a média da barra (só os últimos 10 de cada projeto).
+    const registrarDuracao = async (pasta: string, ms: number) => {
+      const atuais = ((await $.store.get('duracoes')) ?? {}) as Record<string, number[]>
+      const proximo = [...(atuais[pasta] ?? []), ms].slice(-TAMANHO_DO_HISTORICO)
+      const novo = { ...atuais, [pasta]: proximo }
+      await $.store.set('duracoes', novo)
+      await update($, duracoes, () => novo)
+    }
+
     // Roda o agente de um projeto e acompanha cada passo dele.
     const executar = async (
       trabalho: Trabalho,
@@ -606,8 +631,11 @@ export const register: Register = on => {
         isCancelado = true
       }
       emAndamento.set(vaga, { id: trabalho.id, pasta: trabalho.pasta, parar: () => parar() })
-      await update($, trabalhos, trocar(trabalho.id, { estado: 'trabalhando', passo: 'começando' }))
+      const inicio = Date.now()
+      await update($, trabalhos, trocar(trabalho.id, { estado: 'trabalhando', passo: 'começando', ultimaAtividade: inicio, iniciadoEm: inicio }))
 
+      // O agente deixou um ajudante em segundo plano: ele morre quando a sessão termina.
+      let isAjudanteNoFundo = false
       let pendente = ''
       let resposta: string | undefined
       let isErro = false
@@ -642,10 +670,13 @@ export const register: Register = on => {
               for (const bloco of msg.message?.content ?? []) {
                 if (bloco.type === 'tool_use') {
                   const passo = descreverPasso(bloco.name, bloco.input ?? {})
-                  await update($, trabalhos, trocar(trabalho.id, { passo }))
+                  if ((bloco.name === 'Agent' || bloco.name === 'Task') && bloco.input?.run_in_background === true) {
+                    isAjudanteNoFundo = true
+                  }
+                  await update($, trabalhos, trocar(trabalho.id, { passo, ultimaAtividade: Date.now() }))
                   await update($, atividade, anotar(trabalho.id, `▸ ${passo}`))
                 } else if (bloco.type === 'text' && typeof bloco.text === 'string' && bloco.text.trim()) {
-                  await update($, trabalhos, trocar(trabalho.id, { passo: 'escrevendo' }))
+                  await update($, trabalhos, trocar(trabalho.id, { passo: 'escrevendo', ultimaAtividade: Date.now() }))
                   await update($, atividade, anotar(trabalho.id, `💬 ${curto(bloco.text.trim().replace(/\s+/g, ' '), 280)}`))
                 }
               }
@@ -662,6 +693,10 @@ export const register: Register = on => {
       }
       emAndamento.delete(vaga)
       const estado = isCancelado ? 'cancelado' : isErro || resposta === undefined ? 'falhou' : 'pronto'
+      if (isAjudanteNoFundo && estado === 'pronto' && resposta !== undefined) {
+        resposta = `${resposta}\n\n⚠ ALERTA PARADO (da central): este agente deixou um ajudante trabalhando em segundo plano e a sessão dele terminou. Quando a sessão termina, o ajudante é encerrado e o trabalho dele PARA no meio. Confira o que ficou pronto, não confie que continua rodando, e peça para retomar de onde parou.`
+      }
+      if (estado === 'pronto') await registrarDuracao(trabalho.pasta, Date.now() - inicio)
       return { estado, resposta, erros, novaSessao, isCancelado } as const
     }
 
@@ -694,7 +729,7 @@ export const register: Register = on => {
         const atuais = ((await $.store.get('sessoes')) ?? {}) as Record<string, string>
         await $.store.set('sessoes', { ...atuais, [trabalho.pasta]: r.novaSessao })
       }
-      await update($, trabalhos, trocar(trabalho.id, { estado: r.estado, passo: '' }))
+      await update($, trabalhos, trocar(trabalho.id, { estado: r.estado, passo: '', aguardaVoce: r.estado === 'pronto' && pareceQuePergunta(r.resposta ?? '') }))
 
       try {
         if (!r.isCancelado) {
@@ -775,7 +810,7 @@ export const register: Register = on => {
           : temMudanca
             ? 'não deu para guardar as mudanças'
             : 'não mudou nenhum arquivo'
-      await update($, trabalhos, trocar(trabalho.id, { estado: r.estado, passo: '', nota }))
+      await update($, trabalhos, trocar(trabalho.id, { estado: r.estado, passo: '', nota, aguardaVoce: r.estado === 'pronto' && pareceQuePergunta(r.resposta ?? '') }))
 
       if (agente) {
         const juncao: Pedido = { ...item, juntar: { topo, base, agente, ramo } }
@@ -993,6 +1028,8 @@ export const register: Register = on => {
     if (ajustesSalvos) await update($, ajustes, a => ({ ...a, ...ajustesSalvos }))
     const audioSalvo = (await $.store.get('audio')) as Partial<Audio> | undefined
     if (audioSalvo) audioAtual = await update($, audio, a => ({ ...a, ...audioSalvo }))
+    const duracoesSalvas = (await $.store.get('duracoes')) as Record<string, number[]> | undefined
+    if (duracoesSalvas) await update($, duracoes, () => duracoesSalvas)
     // Os aparelhos de som, para escolher na tela (leva um segundo, não segura o início).
     void $.process
       .run(['py', SCRIPT_DA_VOZ, 'aparelhos'], { env: ambienteDaVoz, timeoutMs: 30_000 })
@@ -1007,6 +1044,24 @@ export const register: Register = on => {
     }
     const { rateLimits } = await $.session.usage()
     await update($, uso, () => rateLimits)
+
+    // Quem já foi avisado como PARADO (some da lista quando volta a trabalhar ou termina).
+    const jaAvisadoParado = new Set<string>()
+    const vigiarParados = async () => {
+      const agora = Date.now()
+      const lista = await read($, trabalhos)
+      const parados = lista.filter(t => estaParado(t, agora))
+      for (const id of [...jaAvisadoParado]) if (!parados.some(t => t.id === id)) jaAvisadoParado.delete(id)
+      for (const t of parados) {
+        if (jaAvisadoParado.has(t.id)) continue
+        jaAvisadoParado.add(t.id)
+        const min = minutosParado(t, agora)
+        avisar(t.nome, `PARADO há ${min} min`)
+        await repassar(
+          `[ALERTA PARADO da central] O agente do projeto ${t.nome} está sem fazer nada há ${min} minutos (último passo: ${t.passo || 'nenhum'}). Pedido: "${t.resumo}". Pode estar travado, esperando uma ferramenta lenta ou ter perdido a sessão. Avise o usuário agora em uma linha e confira o andamento (andamento_dos_projetos) e os arquivos do projeto. Não gaste nada nem mande refazer sem a aprovação dele.`,
+        )
+      }
+    }
 
     // O relógio da central: começa os pedidos novos, faz a sugestão de modelo
     // e, a cada 5 segundos, relê a pasta para pegar projeto novo.
@@ -1027,6 +1082,8 @@ export const register: Register = on => {
         void sugerir(texto)
       }
       if (tique % 5 === 0) void atualizarProjetos()
+      // Agente sem sinal há mais de 5 minutos: avisa uma vez (na tela e para o Claude repassar).
+      if (tique % 10 === 0) void vigiarParados()
       // O contador da memória curta anda na tela a cada 20 segundos.
       if (tique % 20 === 0) void update($, relogio, () => tique)
       const passosPendentes = paraSugerirPassos.pop()
@@ -1240,6 +1297,7 @@ export const register: Register = on => {
     const agora = await $.clock.now()
     await update($, memoria, () => agora + (isAssinatura ? UMA_HORA : CINCO_MINUTOS))
     await update($, passoDaCentral, () => '')
+    await update($, aguardando, () => e.reason === 'answer' && pareceQuePergunta(fim.text ?? ''))
 
     const temTela = (await $.session.surfaces()).length > 0
     if ((await read($, ajustes)).proximos && temTela && fim.text) {
@@ -1296,6 +1354,7 @@ export const register: Register = on => {
   // repassar a resposta de um projeto. Só vale na troca automática.
   on('turn.start', async ($, e, next) => {
     if (ehFilho || e.agentId !== undefined) return next(e)
+    await update($, aguardando, () => false)
     const isTrocando = (await read($, modo)) === 'trocar'
     turno = { id: e.turnId, modelo: ehRepasse(e.text) ? (isTrocando ? MODELO_ID.sonnet : undefined) : modeloPedido }
     modeloPedido = undefined
@@ -1512,6 +1571,7 @@ export const register: Register = on => {
     const liga = await read($, ajustes)
     const passoAgora = await read($, passoDaCentral)
     const isMelhorando = await read($, melhorando)
+    const historico = await read($, duracoes)
 
     // A linha de cima, sempre: o melhorador de pedido, a memória curta e, no
     // modo zen, o que a central está fazendo.
@@ -1548,6 +1608,14 @@ export const register: Register = on => {
             {memoriaCurta.texto}
           </Text>
         )}
+        {ativos
+          .filter(t => t.estado === 'trabalhando' && t.iniciadoEm !== undefined)
+          .slice(0, 2)
+          .map(t => (
+            <Text key={`barra:${t.id}`} color="suggestion" wrap="truncate-end">
+              {t.nome.length > 16 ? `${t.nome.slice(0, 15)}…` : t.nome} {barraEmTexto(t, Date.now(), historico)}
+            </Text>
+          ))}
         {liga.zen && e.props.isWorking && (
           <Text color="suggestion" wrap="truncate-end">
             ⚙ {passoAgora || 'pensando'}
@@ -1638,6 +1706,8 @@ export const register: Register = on => {
     const { Box, Button, Text } = $.ui.resolve(e)
     const lista = await read($, trabalhos)
     const feito = await read($, atividade)
+    // Lê o relógio para a barra andar a cada 20 segundos.
+    await read($, relogio)
     const dica = await read($, sugestao)
     const modoAtual = await read($, modo)
     const plano = janelasDoPlano(await read($, uso))
@@ -1788,6 +1858,7 @@ export const register: Register = on => {
     const descricao = lista.length
       ? `Sala da central: ${lista.map(t => `${t.nome}${t.isParalelo ? ' (paralelo)' : ''}, ${t.passo || t.estado}`).join('; ')}`
       : 'Sala da central: nenhum agente nos projetos agora.'
+    const isAguardando = await read($, aguardando)
     let sala
     if (e.surface === 'terminal') {
       sala = (
@@ -1795,10 +1866,14 @@ export const register: Register = on => {
           <Text bold>Sala</Text>
           {lista.length === 0 && <Text dimColor>Nenhum agente nos projetos agora.</Text>}
           {lista.map(t => (
-            <Text key={`sala:${t.id}`} color={COR_ESTADO[t.estado]} wrap="truncate-end">
+            <Text key={`sala:${t.id}`} color={estaParado(t, Date.now()) ? 'error' : COR_ESTADO[t.estado]} wrap="truncate-end">
               {ehAtivo(t) ? '🧑‍💻' : t.estado === 'pronto' ? '🙋' : '🧍'} {t.nome}
               {t.isParalelo ? ' (paralelo)' : ''}
-              <Text dimColor> {t.passo || t.nota || t.estado}</Text>
+              {estaParado(t, Date.now()) ? (
+                <Text bold> ⚠ PARADO há {minutosParado(t, Date.now())} min</Text>
+              ) : (
+                <Text dimColor> {t.passo || t.nota || t.estado}</Text>
+              )}
             </Text>
           ))}
         </Box>
@@ -1808,7 +1883,7 @@ export const register: Register = on => {
       sala = (
         <Svg
           key="sala"
-          source={desenharSala(lista, true, isEmChamada ? FALA_DA_CHAMADA[ligacao.estado] : undefined).svg}
+          source={desenharSala(lista, true, isEmChamada ? FALA_DA_CHAMADA[ligacao.estado] : undefined, undefined, isAguardando, await read($, duracoes)).svg}
           alt={descricao}
           isInteractive
         />

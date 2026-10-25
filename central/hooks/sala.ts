@@ -44,8 +44,88 @@ const corDoProjeto = (nome: string) => CAMISAS[espalhar(nome) % CAMISAS.length] 
 const ret = (x: number, y: number, l: number, a: number, cor: string, extra = '') =>
   `<rect x="${x}" y="${y}" width="${l}" height="${a}" fill="${cor}"${extra ? ` ${extra}` : ''}/>`
 
+// Quanto tempo sem sinal do agente até a central avisar que ele está PARADO.
+export const PARADO_APOS_MS = 10 * 60_000
+
+// Está trabalhando, mas não faz nada há muito tempo.
+export const estaParado = (t: Trabalho, agora: number) =>
+  (t.estado === 'trabalhando' || t.estado === 'juntando') &&
+  t.ultimaAtividade !== undefined &&
+  agora - t.ultimaAtividade > PARADO_APOS_MS
+
+export const minutosParado = (t: Trabalho, agora: number) =>
+  Math.floor((agora - (t.ultimaAtividade ?? agora)) / 60_000)
+
+// Sem histórico suficiente, a barra usa 10 minutos; com 3 pedidos ou mais, a mediana deles.
+export const MEDIA_PADRAO_MS = 10 * 60_000
+const MINIMO_PARA_MEDIA = 3
+const TETO_DA_BARRA = 0.95
+
+const mediana = (valores: readonly number[]) => {
+  const ordenados = [...valores].sort((a, b) => a - b)
+  const meio = Math.floor(ordenados.length / 2)
+  return ordenados.length % 2 ? ordenados[meio]! : (ordenados[meio - 1]! + ordenados[meio]!) / 2
+}
+
+// Quanto do pedido já passou, pela média dos pedidos anteriores do mesmo projeto.
+export const estimativa = (duracoes: readonly number[] = [], decorrido: number) => {
+  const isEstimada = duracoes.length >= MINIMO_PARA_MEDIA
+  const media = isEstimada ? mediana(duracoes) : MEDIA_PADRAO_MS
+  const passou = decorrido > media
+  const fracao = passou ? TETO_DA_BARRA : Math.max(0, Math.min(TETO_DA_BARRA, decorrido / media))
+  return { media, fracao, passou, isEstimada }
+}
+
+const formatarMinutos = (ms: number) => `~${Math.max(1, Math.round(ms / 60_000))} min`
+
+// A mesma barra em texto, para a faixa do chat: ▰▰▰▱▱ 50% · faltam ~2 min.
+export const barraEmTexto = (t: Trabalho, agora: number, duracoes: Record<string, number[]> = {}) => {
+  const decorrido = agora - (t.iniciadoEm ?? agora)
+  const est = estimativa(duracoes[t.pasta], decorrido)
+  const cheios = Math.round(est.fracao * 10)
+  const barra = '▰'.repeat(cheios) + '▱'.repeat(10 - cheios)
+  const quanto = est.passou
+    ? 'passou da média'
+    : `${Math.round(est.fracao * 100)}% · faltam ${formatarMinutos(Math.max(0, est.media - decorrido))}`
+  return `${barra} ${quanto}${est.isEstimada ? '' : ' (padrão)'}`
+}
+
+// A faixa de cima da sala: uma barra por agente que está trabalhando.
+const TOPO_DA_BARRA = 40
+const MAXIMO_DE_BARRAS = 2
+const faixaDeProgresso = (
+  trabalhando: readonly Trabalho[],
+  agora: number,
+  duracoes: Record<string, number[]>,
+) => {
+  const visiveis = trabalhando.slice(0, MAXIMO_DE_BARRAS)
+  const linhas = visiveis.map((t, i) => {
+    const y = 10 + i * 18
+    const decorrido = agora - (t.iniciadoEm ?? agora)
+    const est = estimativa(duracoes[t.pasta], decorrido)
+    const largura = 220
+    const cor = est.passou ? '#ff9f1c' : corDoProjeto(t.nome)
+    const texto = est.passou
+      ? 'passou da média'
+      : `${Math.round(est.fracao * 100)}% · faltam ${formatarMinutos(Math.max(0, est.media - decorrido))}`
+    return `<g data-progresso="${escapar(t.id)}">
+      <text x="12" y="${y + 9}" font-family="Segoe UI, sans-serif" font-size="11" font-weight="700" fill="#f0ede8">${escapar(cortar(t.nome, 20))}</text>
+      <rect x="170" y="${y}" width="${largura}" height="10" rx="5" fill="#1b1e24"/>
+      <rect x="170" y="${y}" width="${Math.round(largura * est.fracao)}" height="10" rx="5" fill="${cor}"/>
+      <text x="${170 + largura + 10}" y="${y + 9}" font-family="Consolas, Menlo, monospace" font-size="11" fill="#d8d4cc">${escapar(texto)}${est.isEstimada ? '' : ' (padrão)'}</text>
+    </g>`
+  })
+  const sobra = trabalhando.length - visiveis.length
+  const mais =
+    sobra > 0
+      ? `<text x="${LARGURA - 12}" y="${TOPO_DA_BARRA - 8}" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="11" fill="#9aa0a6">+${sobra}</text>`
+      : ''
+  return `${ret(0, 0, LARGURA, TOPO_DA_BARRA, '#23272e')}${linhas.join('')}${mais}`
+}
+
 // O que o balão diz em cada estado.
-const fala = (t: Trabalho) => {
+const fala = (t: Trabalho, agora: number) => {
+  if (estaParado(t, agora)) return `⚠ PARADO há ${minutosParado(t, agora)} min`
   if (t.estado === 'trabalhando') return t.passo || 'trabalhando'
   if (t.estado === 'na fila') return '🕓 esperando a vez'
   if (t.estado === 'juntando') return '🔀 juntando ao projeto'
@@ -53,6 +133,12 @@ const fala = (t: Trabalho) => {
   if (t.estado === 'falhou') return '✗ deu erro'
   return 'cancelado'
 }
+
+// O "!" vermelho que pisca ao lado do boneco parado.
+const alertaParado = (id: string, cx: number, cy: number, isAnimado: boolean) =>
+  `<g data-parado="${escapar(id)}"><circle cx="${cx}" cy="${cy}" r="13" fill="#ff3b30" stroke="#fff" stroke-width="2">${
+    isAnimado ? `<animate attributeName="opacity" values="1;0.35;1" dur="1s" repeatCount="indefinite"/>` : ''
+  }</circle><text x="${cx}" y="${cy + 6}" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="18" font-weight="800" fill="#fff">!</text></g>`
 
 const balao = (cx: number, topo: number, texto: string, cor: string, isAnimado: boolean) => {
   const dito = escapar(cortar(texto, 24))
@@ -136,6 +222,87 @@ const pessoa = (
   ].join('')
 }
 
+
+// A resposta de um agente (ou da central) espera uma resposta sua: termina em
+// pergunta, ou pede que você decida ou confirme.
+export const pareceQuePergunta = (texto: string) => {
+  const fim = texto.trim().split(/\n+/).slice(-8).join(' ')
+  return fim.includes('?') || /\b(confirmo|responda|me diga|você decide|preciso de você)\b/i.test(fim)
+}
+
+// A mesa sem ninguém: a cadeira vazia e o notebook fechado.
+const mesaVazia = (x: number, y: number) =>
+  [
+    ret(x + 1 * U, y + 4 * U, 10 * U, 9 * U, '#23262c'),
+    ret(x - 7 * U, y + 11.5 * U, 26 * U, 1.2 * U, '#9c6b43'),
+    ret(x - 7 * U, y + 12.7 * U, 26 * U, 3.3 * U, '#7a5233'),
+    ret(x - 6 * U, y + 16 * U, U, 2 * U, '#5e3f27'),
+    ret(x + 17 * U, y + 16 * U, U, 2 * U, '#5e3f27'),
+    ret(x + 3.2 * U, y + 10.4 * U, 5.6 * U, 1.1 * U, '#c9ccd1'),
+  ].join('')
+
+// O bonequinho que saiu da mesa e dança na frente dela: pula de um lado para o
+// outro, com os braços para cima e a boca aberta.
+const bonecoDancando = (x: number, y: number, semente: number, camisa: string, isAnimado: boolean) => {
+  const p = (gx: number, gy: number, gl: number, ga: number, cor: string, extra = '') =>
+    ret(x + gx * U, y + gy * U, gl * U, ga * U, cor, extra)
+  const pele = PELES[semente % PELES.length] ?? PELES[0]!
+  const cabelo = CABELOS[(semente >> 3) % CABELOS.length] ?? CABELOS[0]!
+  const pulo = isAnimado
+    ? `<animateTransform attributeName="transform" type="translate" values="0 0;14 -16;28 0;14 -16;0 0;-14 -16;-28 0;-14 -16;0 0" dur="1.6s" repeatCount="indefinite"/>`
+    : ''
+  const braco = (gx: number, giro: number) => {
+    const cx = x + (gx + 1) * U
+    const cy = y + 8 * U
+    const mexe = isAnimado
+      ? `<animateTransform attributeName="transform" type="rotate" values="${-giro} ${cx} ${cy};${giro} ${cx} ${cy};${-giro} ${cx} ${cy}" dur="0.4s" repeatCount="indefinite"/>`
+      : ''
+    return `<g>${mexe}${ret(x + gx * U, y + 3.5 * U, 2 * U, 5 * U, camisa)}${ret(x + gx * U, y + 2.5 * U, 2 * U, 1.2 * U, pele)}</g>`
+  }
+  const perna = (gx: number, atraso: number) => {
+    const mexe = isAnimado
+      ? `<animate attributeName="height" values="${6 * U};${4.5 * U};${6 * U}" dur="0.4s" begin="${atraso}s" repeatCount="indefinite"/>`
+      : ''
+    return `<rect x="${x + gx * U}" y="${y + 13 * U}" width="${3 * U}" height="${6 * U}" fill="#2b3340">${mexe}</rect>`
+  }
+  return `<g data-danca="1">${pulo}${[
+    braco(-1, 28),
+    braco(11, 28),
+    p(1, 7, 10, 6, camisa),
+    p(5, 6.5, 2, 1, pele),
+    perna(2.5, 0),
+    perna(6.5, 0.2),
+    p(2, 1, 8, 6, pele),
+    p(2, 0, 8, 2, cabelo),
+    p(2, 1, 1, 3, cabelo),
+    p(9, 1, 1, 3, cabelo),
+    p(4, 3.4, 1, 1, '#1b1b1b'),
+    p(7, 3.4, 1, 1, '#1b1b1b'),
+    p(4.5, 5, 3, 1.2, '#7a3b2e'),
+  ].join('')}</g>`
+}
+
+// A sala vira discoteca: luz que troca de cor, holofotes e a bola de espelhos.
+const disco = (altura: number, isAnimado: boolean) => {
+  const cores = '#ff2d95;#2dd4ff;#ffe600;#7cff3d;#b07cff;#ff2d95'
+  const luz = isAnimado
+    ? `<animate attributeName="fill" values="${cores}" dur="1.2s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.3;0.08;0.3" dur="0.6s" repeatCount="indefinite"/>`
+    : ''
+  const holofote = (cx: number, cor: string, atraso: number) =>
+    `<polygon points="${cx},0 ${cx - 46},${altura} ${cx + 46},${altura}" fill="${cor}" opacity="0.1">${
+      isAnimado ? `<animate attributeName="opacity" values="0;0.2;0" dur="1.2s" begin="${atraso}s" repeatCount="indefinite"/>` : ''
+    }</polygon>`
+  const brilho = (dx: number, atraso: number) =>
+    `<rect x="${LARGURA / 2 + dx}" y="${14 + Math.abs(dx) / 2}" width="3" height="3" fill="#fff">${
+      isAnimado ? `<animate attributeName="opacity" values="1;0;1" dur="0.5s" begin="${atraso}s" repeatCount="indefinite"/>` : ''
+    }</rect>`
+  return `<g data-disco="1" pointer-events="none"><rect x="0" y="0" width="${LARGURA}" height="${altura}" fill="#ff2d95" opacity="0.2">${luz}</rect>${
+    holofote(90, '#2dd4ff', 0) + holofote(270, '#ffe600', 0.4) + holofote(450, '#ff2d95', 0.8)
+  }<line x1="${LARGURA / 2}" y1="0" x2="${LARGURA / 2}" y2="6" stroke="#8a8f98" stroke-width="2"/><circle cx="${LARGURA / 2}" cy="14" r="10" fill="#cfd8e3"/>${
+    brilho(-14, 0) + brilho(10, 0.2) + brilho(-6, 0.35) + brilho(18, 0.1)
+  }</g>`
+}
+
 const salaVazia = (altura: number) => {
   const janelas = [40, 180, 320, 460]
     .map(
@@ -162,13 +329,23 @@ const salaVazia = (altura: number) => {
  * Desenha a sala com os agentes. Os que estão trabalhando vêm primeiro; cabem
  * nove, e o resto vira um "+N" no canto.
  */
-export const desenharSala = (lista: readonly Trabalho[], isAnimado = true, falaDaCentral?: string) => {
+export const desenharSala = (
+  lista: readonly Trabalho[],
+  isAnimado = true,
+  falaDaCentral?: string,
+  agora = Date.now(),
+  isAguardando = false,
+  duracoes: Record<string, number[]> = {},
+) => {
   const ordem = { trabalhando: 0, juntando: 1, 'na fila': 2, falhou: 3, pronto: 4, cancelado: 5 } as const
   const agentes = [...lista].sort((a, b) => ordem[a.estado] - ordem[b.estado]).slice(0, MAXIMO)
   const sobra = lista.length - agentes.length
   const linhas = Math.max(1, Math.ceil(agentes.length / COLUNAS))
+  const emTrabalho = lista.filter(t => t.estado === 'trabalhando' && t.iniciadoEm !== undefined)
+  const topo = emTrabalho.length ? TOPO_DA_BARRA : 0
   const altura = PAREDE + LINHA_DA_CENTRAL + linhas * CELULA_A + 8
   const trabalhando = lista.filter(t => t.estado === 'trabalhando' || t.estado === 'juntando').length
+  const parados = lista.filter(t => estaParado(t, agora)).length
 
   // A mesa da central, no meio, com fone: é com ela que você conversa. Na
   // chamada de voz, o balão dela diz se está ouvindo, pensando ou falando.
@@ -179,11 +356,19 @@ export const desenharSala = (lista: readonly Trabalho[], isAnimado = true, falaD
       cxCentral,
       yCentral - 34,
       falaDaCentral ??
-        (trabalhando === 0 ? 'tudo tranquilo' : `${trabalhando} ${trabalhando === 1 ? 'agente trabalhando' : 'agentes trabalhando'}`),
-      falaDaCentral ? '#4aa3ff' : '#e07a5f',
+        (isAguardando
+          ? '💃 preciso de você!'
+          : parados > 0
+          ? `⚠ ${parados} PARADO${parados > 1 ? 'S' : ''}`
+          : trabalhando === 0
+            ? 'tudo tranquilo'
+            : `${trabalhando} ${trabalhando === 1 ? 'agente trabalhando' : 'agentes trabalhando'}`),
+      falaDaCentral ? '#4aa3ff' : isAguardando ? '#ff2d95' : parados > 0 ? '#ff3b30' : '#e07a5f',
       isAnimado,
     ),
-    pessoa(cxCentral - 6 * U, yCentral, 7, '#e07a5f', '#e07a5f', 'central', isAnimado),
+    isAguardando
+      ? `${mesaVazia(cxCentral - 6 * U, yCentral)}${bonecoDancando(cxCentral - 6 * U, yCentral + 2 * U, 7, '#e07a5f', isAnimado)}`
+      : pessoa(cxCentral - 6 * U, yCentral, 7, '#e07a5f', '#e07a5f', 'central', isAnimado),
     `<text x="${cxCentral}" y="${yCentral + 19 * U + 2}" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#f0ede8">Central</text>`,
   ].join('')
 
@@ -194,13 +379,19 @@ export const desenharSala = (lista: readonly Trabalho[], isAnimado = true, falaD
       const cx = coluna * CELULA_L + CELULA_L / 2
       const y = PAREDE + LINHA_DA_CENTRAL + linha * CELULA_A + 40
       const cor = corDoProjeto(t.nome)
-      const luz = COR_DO_ESTADO[t.estado]
+      const isParado = estaParado(t, agora)
+      const luz = isParado ? '#ff3b30' : COR_DO_ESTADO[t.estado]
       const isApagado = t.estado === 'cancelado'
       const rotulo = `<text x="${cx}" y="${y + 19 * U + 2}" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#f0ede8">${escapar(cortar(t.nome, 22))}</text>`
       const etiqueta = t.isParalelo
         ? `<rect x="${cx - 28}" y="${y + 19 * U + 7}" width="56" height="14" rx="7" fill="${cor}" opacity="0.85"/><text x="${cx}" y="${y + 19 * U + 17}" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="9.5" fill="#111">paralelo</text>`
         : ''
-      return `<g${isApagado ? ' opacity="0.45"' : ''}>${balao(cx, y - 34, fala(t), luz, isAnimado && t.estado === 'trabalhando')}${pessoa(cx - 6 * U, y, espalhar(t.id), cor, luz, t.estado, isAnimado)}${rotulo}${etiqueta}</g>`
+      const isDancando = t.estado === 'pronto' && t.aguardaVoce === true
+      const quem = isDancando
+        ? `${mesaVazia(cx - 6 * U, y)}${bonecoDancando(cx - 6 * U, y + 2 * U, espalhar(t.id), cor, isAnimado)}`
+        : pessoa(cx - 6 * U, y, espalhar(t.id), cor, luz, t.estado, isAnimado && !isParado)
+      const dito = isDancando ? '💃 espera você!' : fala(t, agora)
+      return `<g${isApagado ? ' opacity="0.45"' : ''}>${balao(cx, y - 34, dito, isDancando ? '#ff2d95' : luz, isAnimado && (isDancando || (t.estado === 'trabalhando' && !isParado)))}${quem}${isParado ? alertaParado(t.id, cx + 6 * U + 16, y + 4, isAnimado) : ''}${rotulo}${etiqueta}</g>`
     })
     .join('')
 
@@ -213,6 +404,9 @@ export const desenharSala = (lista: readonly Trabalho[], isAnimado = true, falaD
       ? `<text x="${LARGURA - 12}" y="${altura - 12}" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#9aa0a6">+${sobra} agentes</text>`
       : ''
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${LARGURA}" height="${altura}" viewBox="0 0 ${LARGURA} ${altura}" shape-rendering="crispEdges">${salaVazia(altura)}${central}${mesas}${vazio}${mais}</svg>`
-  return { svg, altura, largura: LARGURA }
+  const temDanca = isAguardando || agentes.some(t => t.estado === 'pronto' && t.aguardaVoce === true)
+
+  const barra = topo ? faixaDeProgresso(emTrabalho, agora, duracoes) : ''
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${LARGURA}" height="${altura + topo}" viewBox="0 0 ${LARGURA} ${altura + topo}" shape-rendering="crispEdges">${barra}<g transform="translate(0 ${topo})">${salaVazia(altura)}${central}${mesas}${vazio}${mais}${temDanca ? disco(altura, isAnimado) : ''}</g></svg>`
+  return { svg, altura: altura + topo, largura: LARGURA }
 }
