@@ -81,6 +81,7 @@ Seja curto: no máximo uns 12 linhas. Sem títulos em markdown. Responda só com
 // A memória curta da conversa (o cache) dura 1 hora na assinatura e 5 minutos fora dela.
 const UMA_HORA = 60 * 60_000
 const CINCO_MINUTOS = 5 * 60_000
+const SAIR_DA_SALA_MS = 20_000
 
 const textoDaMemoria = (ate: number) => {
   if (!ate) return undefined
@@ -707,6 +708,19 @@ export const register: Register = on => {
       void (proximo.juntar ? juntar(proximo) : rodar(proximo))
     }
 
+    // Quem terminou bem sai da sala sozinho depois de uns segundos. Quem falhou
+    // fica, para o usuário ver, até ele finalizar.
+    const tirarDepois = (id: string) => {
+      setTimeout(() => {
+        void (async () => {
+          const t = (await read($, trabalhos)).find(x => x.id === id)
+          if (!t || ehAtivo(t) || t.estado === 'falhou' || t.aguardaVoce || t.nota === 'esperando para juntar ao projeto') return
+          await update($, trabalhos, atuais => atuais.filter(x => x.id !== id))
+          await update($, atividade, tudo => Object.fromEntries(Object.entries(tudo).filter(([k]) => k !== id)))
+        })()
+      }, SAIR_DA_SALA_MS)
+    }
+
     const textoDeFalha = (nome: string, resumo: string, resposta: string | undefined, erros: string) =>
       `[Falha no projeto ${nome}] O pedido "${resumo}" não terminou.\n\nÚltima resposta: ${resposta ?? '(nenhuma)'}\nSaída de erro: ${erros.trim() || '(nenhuma)'}\n\nDiga ao usuário o efeito prático, sem detalhe técnico.`
 
@@ -730,6 +744,7 @@ export const register: Register = on => {
         await $.store.set('sessoes', { ...atuais, [trabalho.pasta]: r.novaSessao })
       }
       await update($, trabalhos, trocar(trabalho.id, { estado: r.estado, passo: '', aguardaVoce: r.estado === 'pronto' && pareceQuePergunta(r.resposta ?? '') }))
+      tirarDepois(trabalho.id)
 
       try {
         if (!r.isCancelado) {
@@ -811,6 +826,7 @@ export const register: Register = on => {
             ? 'não deu para guardar as mudanças'
             : 'não mudou nenhum arquivo'
       await update($, trabalhos, trocar(trabalho.id, { estado: r.estado, passo: '', nota, aguardaVoce: r.estado === 'pronto' && pareceQuePergunta(r.resposta ?? '') }))
+      tirarDepois(trabalho.id)
 
       if (agente) {
         const juncao: Pedido = { ...item, juntar: { topo, base, agente, ramo } }
@@ -865,6 +881,7 @@ export const register: Register = on => {
 
         emAndamento.delete(trabalho.pasta)
         await update($, trabalhos, trocar(trabalho.id, { estado: 'pronto', nota: 'juntado ao projeto' }))
+        tirarDepois(trabalho.id)
         await update($, atividade, anotar(trabalho.id, '🔀 mudanças juntadas ao projeto'))
         try {
           await repassar(

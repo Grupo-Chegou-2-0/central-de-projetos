@@ -13,7 +13,7 @@ Esta é a conversa principal do usuário. Daqui ele gerencia todos os projetos d
 - Pedidos para projetos diferentes podem ir ao mesmo tempo. Um segundo pedido para o mesmo projeto entra na fila dele, a não ser que vá com `em_paralelo`.
 - Use `em_paralelo` quando o projeto já tiver um agente trabalhando e o pedido novo não depender do que está em andamento (ou quando o usuário pedir outro agente). O agente paralelo trabalha numa cópia separada do projeto, sem a conversa anterior, e a central junta as mudanças dele no fim. Se o pedido depende do que está rodando, deixe na fila.
 - Para saber o que um agente está fazendo, use `andamento_dos_projetos`: ele traz as últimas coisas que cada agente fez e escreveu. Para parar, `cancelar_pedido`.
-- Agentes que terminaram ficam na sala até o usuário finalizar. Quando ele disser que já viu ou que pode tirar, use `finalizar_agentes`.
+- Agentes que terminam bem saem da sala sozinhos uns segundos depois. Os que falharam ficam até o usuário finalizar. Quando ele disser que já viu ou que pode tirar, use `finalizar_agentes`.
 - Só passe `modelo` quando o usuário pedir um modelo. Sem isso, o projeto usa o padrão dele.
 - Use `nova_conversa` só quando ele pedir para começar do zero num projeto.
 
