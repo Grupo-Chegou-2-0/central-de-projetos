@@ -12,3 +12,6 @@ __pycache__/
 .env
 .env.*
 *.log
+
+# Tokens e chaves de cada pessoa: ficam só no computador dela, nunca no GitHub.
+tokens/

@@ -26,8 +26,8 @@ import time
 TAXA = 16000
 BLOCO = 480  # 30 ms
 COMECA_DEPOIS = 7  # blocos seguidos com voz (210 ms) para valer como fala
-TERMINA_DEPOIS = 60.0  # segundos de silêncio que encerram a fala (1 minuto sem falar)
-FALA_MAXIMA = 600.0
+TERMINA_DEPOIS = 0.9  # segundos de silêncio que encerram a fala
+FALA_MAXIMA = 30.0
 FALA_MINIMA = 0.7
 
 # Frases que o Whisper inventa quando só ouve ruído.

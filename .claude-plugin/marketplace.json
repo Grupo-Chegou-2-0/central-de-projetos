@@ -1,6 +1,7 @@
 {
   "name": "meus-mods",
   "owner": { "name": "Grupo Chegou" },
+  "description": "Mods do Grupo Chegou para o Claude Code.",
   "plugins": [
     {
       "name": "central",
