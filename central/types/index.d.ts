@@ -54,11 +54,37 @@ export type Ajustes = {
   proximos: boolean
   // Esconde as linhas de ferramenta e mostra só o andamento.
   zen: boolean
+  // Mostra a chamada de voz no painel; começa oculta.
+  chamada: boolean
+}
+
+// Um caminho de produção de uma campanha: onde está, em que pé, com links e custo.
+export type CaminhoDaCampanha = {
+  titulo: string
+  plataforma: string
+  status: 'pronto' | 'andando' | 'esperando' | 'problema'
+  resumo: string
+  passos: { n: string; s: 'ok' | 'run' | 'wait' | '' }[]
+  links: { t: string; u: string }[]
+  custo: string
+}
+
+// O andamento de uma campanha, lido do arquivo .claude/campanha.json da central.
+export type Campanha = {
+  titulo: string
+  agora: { estado: 'fazendo' | 'esperando' | 'parado'; texto: string; detalhe: string; atualizado: string }
+  // A barra de progresso: quantas etapas estão feitas de quantas; null sem barra.
+  progresso: { feito: number; total: number; rotulo: string } | null
+  caminhos: CaminhoDaCampanha[]
+  custos: { t: string; v: string }[]
+  pendente: string[]
 }
 
 declare module 'claude-code' {
   interface PluginState {
     central: {
+      // O andamento da campanha em curso; null sem arquivo.
+      campanha: Campanha | null
       trabalhos: Trabalho[]
       // As últimas linhas do que cada agente fez, por id do trabalho.
       atividade: Record<string, string[]>

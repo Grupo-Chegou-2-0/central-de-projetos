@@ -1,8 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Ajustes, Audio, Chamada, Janela, Modo, Sugestao, Trabalho } from '../types'
-import { barraEmTexto, desenharSala, estaParado, minutosParado, pareceQuePergunta } from './sala'
+import type { Ajustes, Audio, Campanha, Chamada, Janela, Modo, Sugestao, Trabalho } from '../types'
+import { ARQUIVO_DA_CAMPANHA, lerCampanha } from './campanha'
+import { barraEmTexto, desenharSala, estaParado, minutosParado, pareceQuePergunta, terminouBem } from './sala'
 
 // A pasta dos projetos. Cada subpasta é um projeto, as novas entram sozinhas.
 // Cada central pode cuidar de outra pasta: ela diz qual no arquivo
@@ -18,12 +19,26 @@ const modo = atom({ plugin: 'central', key: 'modo' } as const, 'sugerir')
 const nomesDosProjetos = atom({ plugin: 'central', key: 'projetos' } as const, [])
 const projetoAtual = atom({ plugin: 'central', key: 'atual' } as const, null)
 const chamada = atom({ plugin: 'central', key: 'chamada' } as const, { estado: 'desligada', ouvido: '' })
-const ajustes = atom({ plugin: 'central', key: 'ajustes' } as const, { simples: false, proximos: false, zen: false })
+const ajustes = atom({ plugin: 'central', key: 'ajustes' } as const, { simples: false, proximos: false, zen: false, chamada: false })
 const proximos = atom({ plugin: 'central', key: 'proximos' } as const, [])
 const memoria = atom({ plugin: 'central', key: 'memoria' } as const, 0)
 const relogio = atom({ plugin: 'central', key: 'relogio' } as const, 0)
 const passoDaCentral = atom({ plugin: 'central', key: 'passoDaCentral' } as const, '')
+// As marcas e as cores do bloco da campanha.
+const MARCA_AGORA = { fazendo: '⏳', esperando: '🙋', parado: '✅' } as const
+const COR_AGORA = { fazendo: 'warning', esperando: 'suggestion', parado: 'success' } as const
+const MARCA_CAMINHO = { pronto: '✅', andando: '⏳', esperando: '🙋', problema: '⚠' } as const
+const COR_CAMINHO = { pronto: 'success', andando: 'warning', esperando: 'suggestion', problema: 'error' } as const
+const MARCA_PASSO = { ok: '✓', run: '…', wait: '○', '': '·' } as const
+
 const melhorando = atom({ plugin: 'central', key: 'melhorando' } as const, false)
+// A barra de progresso do bloco da campanha: 20 casas cheias ou vazias.
+const barraDeProgresso = (feito: number, total: number): string => {
+  const cheias = total > 0 ? Math.round((Math.min(feito, total) / total) * 20) : 0
+  return `${'█'.repeat(cheias)}${'░'.repeat(20 - cheias)} ${total > 0 ? Math.round((Math.min(feito, total) / total) * 100) : 0}%`
+}
+
+const campanha = atom({ plugin: 'central', key: 'campanha' } as const, null as Campanha | null)
 // A central terminou e espera uma resposta sua: o bonequinho dança e a sala pisca.
 const aguardando = atom({ plugin: 'central', key: 'aguardando' } as const, false)
 // Quanto levou cada pedido concluído, por projeto: a média que a barra de progresso usa.
@@ -51,6 +66,7 @@ const NOME_DO_AJUSTE: Record<keyof Ajustes, string> = {
   simples: 'Respostas simples',
   proximos: 'Próximos passos',
   zen: 'Modo zen',
+  chamada: 'Chamada de voz',
 }
 
 const AVISO_SIMPLES = [
@@ -584,6 +600,19 @@ export const register: Register = on => {
       if (atual && !nomes.includes(atual)) await update($, projetoAtual, () => null)
     }
 
+    // Relê o andamento da campanha que o Claude grava na pasta da central; sem arquivo, o bloco some.
+    let campanhaBruta = ''
+    const atualizarCampanha = async () => {
+      const arquivo = `${pastaDaCentral}/${ARQUIVO_DA_CAMPANHA}`
+      const bruto = (await $.fs.exists(arquivo)) ? String(await $.fs.read(arquivo)) : ''
+      if (bruto === campanhaBruta) return
+      const nova = bruto ? lerCampanha(bruto) : null
+      // Arquivo no meio da escrita ou com defeito: fica o que já está na tela.
+      if (bruto && !nova) return
+      campanhaBruta = bruto
+      await update($, campanha, () => nova)
+    }
+
     // Manda a mensagem que faz a central repassar o resultado ao usuário.
     const repassar = async (texto: string) => {
       const isSemTela = (await $.session.surfaces()).length === 0
@@ -707,6 +736,12 @@ export const register: Register = on => {
       void (proximo.juntar ? juntar(proximo) : rodar(proximo))
     }
 
+    // Quem terminou bem sai da sala sozinho; quem falhou fica, avisando o problema.
+    const fecharSala = async (id: string) => {
+      await update($, trabalhos, atuais => atuais.filter(t => t.id !== id))
+      await update($, atividade, tudo => Object.fromEntries(Object.entries(tudo).filter(([chave]) => chave !== id)))
+    }
+
     const textoDeFalha = (nome: string, resumo: string, resposta: string | undefined, erros: string) =>
       `[Falha no projeto ${nome}] O pedido "${resumo}" não terminou.\n\nÚltima resposta: ${resposta ?? '(nenhuma)'}\nSaída de erro: ${erros.trim() || '(nenhuma)'}\n\nDiga ao usuário o efeito prático, sem detalhe técnico.`
 
@@ -741,6 +776,7 @@ export const register: Register = on => {
           )
         }
       } finally {
+        if (terminouBem({ estado: r.estado, nota: '' })) await fecharSala(trabalho.id)
         proximoDaFila(trabalho.pasta)
       }
     }
@@ -831,6 +867,7 @@ export const register: Register = on => {
           ? `[Resposta do projeto ${trabalho.nome}, agente paralelo] Um agente paralelo terminou o pedido "${trabalho.resumo}" numa cópia separada do projeto. Resposta dele:\n\n${r.resposta}\n\n${depois}\n\nRepasse isso ao usuário.`
           : textoDeFalha(trabalho.nome, trabalho.resumo, r.resposta, r.erros) + `\n${depois}`,
       )
+      if (terminouBem({ estado: r.estado, nota })) await fecharSala(trabalho.id)
     }
 
     // Junta o trabalho de um agente paralelo à pasta original, num merge de três
@@ -871,6 +908,7 @@ export const register: Register = on => {
             `[Junção no projeto ${trabalho.nome}] As mudanças do agente paralelo (pedido "${trabalho.resumo}") foram juntadas ao projeto sem conflito. Avise o usuário em uma linha.`,
           )
         } finally {
+          await fecharSala(trabalho.id)
           proximoDaFila(trabalho.pasta)
         }
         return
@@ -889,7 +927,7 @@ export const register: Register = on => {
         isParalelo: false,
         nota: '',
       }
-      await update($, trabalhos, lista => [...lista, juntador])
+      await update($, trabalhos, lista => [...lista.filter(t => t.id !== trabalho.id), juntador])
       void rodar({
         trabalho: juntador,
         isNovaConversa: false,
@@ -1022,6 +1060,7 @@ export const register: Register = on => {
     }
 
     await atualizarProjetos()
+    await atualizarCampanha()
     const salvo = await $.store.get('modo')
     if (salvo === 'sugerir' || salvo === 'trocar') await update($, modo, () => salvo)
     const ajustesSalvos = (await $.store.get('ajustes')) as Partial<Ajustes> | undefined
@@ -1082,6 +1121,8 @@ export const register: Register = on => {
         void sugerir(texto)
       }
       if (tique % 5 === 0) void atualizarProjetos()
+      // O andamento da campanha anda na tela a cada 3 segundos.
+      if (tique % 3 === 0) void atualizarCampanha()
       // Agente sem sinal há mais de 5 minutos: avisa uma vez (na tela e para o Claude repassar).
       if (tique % 10 === 0) void vigiarParados()
       // O contador da memória curta anda na tela a cada 20 segundos.
@@ -1565,6 +1606,7 @@ export const register: Register = on => {
     const lista = await read($, trabalhos)
     const isPainelNaTela = (await $.ui.panes()).some(p => p.id === PAINEL && p.isShown)
     const ativos = lista.filter(ehAtivo)
+    const comProblema = lista.filter(t => t.estado === 'falhou')
     await read($, relogio)
     const memoriaCurta = textoDaMemoria(await read($, memoria))
     const passos = await read($, proximos)
@@ -1612,7 +1654,7 @@ export const register: Register = on => {
           .filter(t => t.estado === 'trabalhando' && t.iniciadoEm !== undefined)
           .slice(0, 2)
           .map(t => (
-            <Text key={`barra:${t.id}`} color="suggestion" wrap="truncate-end">
+            <Text key={`barra:${t.id}`} color="success" wrap="truncate-end">
               {t.nome.length > 16 ? `${t.nome.slice(0, 15)}…` : t.nome} {barraEmTexto(t, Date.now(), historico)}
             </Text>
           ))}
@@ -1637,6 +1679,12 @@ export const register: Register = on => {
           ))}
         </Box>
       )
+    const linhaComProblema = (t: Trabalho) => (
+      <Text key={`problema:${t.id}`} bold color="error" wrap="truncate-end">
+        ✗ {t.nome}
+        {t.isParalelo ? ' (paralelo)' : ''}: estou com problemas
+      </Text>
+    )
     const linhaDoAgente = (t: Trabalho) => (
       <Text key={t.id} wrap="truncate-end">
         <Text color={COR_ESTADO[t.estado]}>
@@ -1657,6 +1705,7 @@ export const register: Register = on => {
           {topo}
           {linhaDePassos}
           {ativos.map(linhaDoAgente)}
+          {comProblema.map(linhaComProblema)}
         </Box>
       )
     }
@@ -1673,7 +1722,7 @@ export const register: Register = on => {
             {fraseModelo(dica, modoAtual, m => NOME_MODELO[m])}
           </Text>
         )}
-        {lista.slice(-6).map(linhaDoAgente)}
+        {lista.slice(-6).map(t => (t.estado === 'falhou' ? linhaComProblema(t) : linhaDoAgente(t)))}
         <Text dimColor wrap="truncate-end">
           plano: {plano.length ? plano.map(j => j.texto).join(' · ') : 'aparece depois da primeira resposta'}
         </Text>
@@ -1703,8 +1752,9 @@ export const register: Register = on => {
 
   // O painel grande ao lado da conversa.
   on('ui.render', { component: 'Pane', requestId: PAINEL }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Button, Link, Text } = $.ui.resolve(e)
     const lista = await read($, trabalhos)
+    const andamento = await read($, campanha)
     const feito = await read($, atividade)
     // Lê o relógio para a barra andar a cada 20 segundos.
     await read($, relogio)
@@ -1756,7 +1806,7 @@ export const register: Register = on => {
     const isEmChamada = ligacao.estado !== 'desligada' && ligacao.estado !== 'erro'
     const outros = lista.filter(t => !nomes.includes(t.nome))
     // Ao vivo: os agentes do projeto escolhido; sem escolha, os que estão trabalhando.
-    const aoVivo = (atual ? lista.filter(t => t.nome === atual) : lista.filter(ehAtivo)).slice(-4).reverse()
+    const aoVivo = (atual ? lista.filter(t => t.nome === atual) : lista.filter(t => ehAtivo(t) || t.estado === 'falhou')).slice(-4).reverse()
 
     const escolher = (novo: Modo) => async () => {
       await update($, modo, () => novo)
@@ -1869,7 +1919,9 @@ export const register: Register = on => {
             <Text key={`sala:${t.id}`} color={estaParado(t, Date.now()) ? 'error' : COR_ESTADO[t.estado]} wrap="truncate-end">
               {ehAtivo(t) ? '🧑‍💻' : t.estado === 'pronto' ? '🙋' : '🧍'} {t.nome}
               {t.isParalelo ? ' (paralelo)' : ''}
-              {estaParado(t, Date.now()) ? (
+              {t.estado === 'falhou' ? (
+                <Text bold color="error"> ⚠ estou com problemas</Text>
+              ) : estaParado(t, Date.now()) ? (
                 <Text bold> ⚠ PARADO há {minutosParado(t, Date.now())} min</Text>
               ) : (
                 <Text dimColor> {t.passo || t.nota || t.estado}</Text>
@@ -1906,6 +1958,7 @@ export const register: Register = on => {
           {explica(EXPLICA.plano)}
         </Box>
 
+        {(liga.chamada || isEmChamada) && (
         <Box flexDirection="column">
           <Box flexDirection="row" columnGap={1}>
             <Button
@@ -1929,12 +1982,64 @@ export const register: Register = on => {
           {explica(EXPLICA.chamada)}
           {seletorDeAudio}
         </Box>
+        )}
 
         <Box flexDirection="column">
           {sala}
           {explica(EXPLICA.sala)}
         </Box>
+
+        <Box flexDirection="column">
+          <Text bold>Ao vivo{atual ? ` · ${atual}` : ''}</Text>
+          {explica(EXPLICA.aoVivo)}
+          {aoVivo.length === 0 && (
+            <Text dimColor>{atual ? 'Nenhum agente neste projeto agora.' : 'Nenhum agente trabalhando agora.'}</Text>
+          )}
+          {aoVivo.map(t => (
+            <Box key={t.id} flexDirection="column">
+              <Text color={COR_ESTADO[t.estado]} wrap="truncate-end">
+                {MARCA[t.estado]} {atual ? '' : `${t.nome} · `}
+                {t.isParalelo ? 'paralelo' : 'principal'}: {t.resumo}
+              </Text>
+              {t.estado === 'falhou' && (
+                <Text bold color="error" wrap="truncate-end">
+                  {'  '}⚠ estou com problemas
+                </Text>
+              )}
+              {t.nota && (
+                <Text dimColor wrap="truncate-end">
+                  {'  '}
+                  {t.nota}
+                </Text>
+              )}
+              {(feito[t.id] ?? []).slice(-6).map((linha, i) => (
+                <Text key={`${t.id}:${i}`} dimColor wrap="truncate-end">
+                  {'  '}
+                  {linha}
+                </Text>
+              ))}
+            </Box>
+          ))}
+        </Box>
         {botoesDeFinalizar}
+
+        {andamento && (
+          <Box flexDirection="column">
+            <Text bold color="claude">
+              🛍 {andamento.titulo || 'Campanha'}
+            </Text>
+            <Text color={COR_AGORA[andamento.agora.estado]} wrap="wrap">
+              {MARCA_AGORA[andamento.agora.estado]} {andamento.agora.texto || 'Sem atividade registrada.'}
+            </Text>
+            {andamento.progresso && (
+              <Text color="success" wrap="truncate-end">
+                {'  '}
+                {barraDeProgresso(andamento.progresso.feito, andamento.progresso.total)} {andamento.progresso.feito}/{andamento.progresso.total}
+                {andamento.progresso.rotulo ? ` · ${andamento.progresso.rotulo}` : ''}
+              </Text>
+            )}
+          </Box>
+        )}
 
         <Box flexDirection="column">
           <Text bold>Modelo</Text>
@@ -1953,6 +2058,7 @@ export const register: Register = on => {
           {chave('simples', '4')}
           {chave('proximos', '5')}
           {chave('zen', '6')}
+          {chave('chamada', '7')}
           <Text dimColor={!memoriaCurta?.isVencida} color={memoriaCurta?.isVencida ? 'warning' : undefined}>
             {memoriaCurta?.texto ?? '🧠 memória curta: começa a contar depois da primeira resposta'}
           </Text>
@@ -1974,34 +2080,6 @@ export const register: Register = on => {
             ))}
           </Box>
         )}
-
-        <Box flexDirection="column">
-          <Text bold>Ao vivo{atual ? ` · ${atual}` : ''}</Text>
-          {explica(EXPLICA.aoVivo)}
-          {aoVivo.length === 0 && (
-            <Text dimColor>{atual ? 'Nenhum agente neste projeto agora.' : 'Nenhum agente trabalhando agora.'}</Text>
-          )}
-          {aoVivo.map(t => (
-            <Box key={t.id} flexDirection="column">
-              <Text color={COR_ESTADO[t.estado]} wrap="truncate-end">
-                {MARCA[t.estado]} {atual ? '' : `${t.nome} · `}
-                {t.isParalelo ? 'paralelo' : 'principal'}: {t.resumo}
-              </Text>
-              {t.nota && (
-                <Text dimColor wrap="truncate-end">
-                  {'  '}
-                  {t.nota}
-                </Text>
-              )}
-              {(feito[t.id] ?? []).slice(-6).map((linha, i) => (
-                <Text key={`${t.id}:${i}`} dimColor wrap="truncate-end">
-                  {'  '}
-                  {linha}
-                </Text>
-              ))}
-            </Box>
-          ))}
-        </Box>
 
         <Box flexDirection="column">
           <Text bold>Projeto</Text>
@@ -2032,7 +2110,7 @@ export const register: Register = on => {
           </Box>
         )}
 
-        <Text dimColor>1 e 2: modo do modelo · 3: chamada · 4, 5 e 6: ajustes · /central reabre este painel</Text>
+        <Text dimColor>1 e 2: modo do modelo · 3: chamada (se ligada) · 4, 5, 6 e 7: ajustes · /central reabre este painel</Text>
       </Box>
     )
   })

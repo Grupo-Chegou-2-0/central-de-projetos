@@ -93,6 +93,7 @@ export const barraEmTexto = (t: Trabalho, agora: number, duracoes: Record<string
 // A faixa de cima da sala: uma barra por agente que está trabalhando.
 const TOPO_DA_BARRA = 40
 const MAXIMO_DE_BARRAS = 2
+const VERDE_DA_BARRA = '#2ea043'
 const faixaDeProgresso = (
   trabalhando: readonly Trabalho[],
   agora: number,
@@ -104,7 +105,7 @@ const faixaDeProgresso = (
     const decorrido = agora - (t.iniciadoEm ?? agora)
     const est = estimativa(duracoes[t.pasta], decorrido)
     const largura = 220
-    const cor = est.passou ? '#ff9f1c' : corDoProjeto(t.nome)
+    const cor = VERDE_DA_BARRA
     const texto = est.passou
       ? 'passou da média'
       : `${Math.round(est.fracao * 100)}% · faltam ${formatarMinutos(Math.max(0, est.media - decorrido))}`
@@ -229,6 +230,12 @@ export const pareceQuePergunta = (texto: string) => {
   const fim = texto.trim().split(/\n+/).slice(-8).join(' ')
   return fim.includes('?') || /\b(confirmo|responda|me diga|você decide|preciso de você)\b/i.test(fim)
 }
+
+// Terminou bem e não deixou nada pendente: o bonequinho pode sair da sala sozinho.
+// Quem falhou fica na tela; quem espera para juntar ao projeto, ou não conseguiu
+// guardar as mudanças, também fica.
+const NOTAS_PENDENTES = ['esperando para juntar ao projeto', 'não deu para guardar as mudanças']
+export const terminouBem = (t: { estado: string; nota: string }) => t.estado === 'pronto' && !NOTAS_PENDENTES.includes(t.nota)
 
 // A mesa sem ninguém: a cadeira vazia e o notebook fechado.
 const mesaVazia = (x: number, y: number) =>

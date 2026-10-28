@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { lerCampanha } from './campanha'
 import { barraEmTexto, desenharSala, estaParado, estimativa, MEDIA_PADRAO_MS, pareceQuePergunta, PARADO_APOS_MS } from './sala'
 
 const FAIXA = {
@@ -164,6 +165,7 @@ test('os botões de ajuste ligam, e o modo zen esconde as linhas de ferramenta',
   expect(await painel.find({ type: 'Text', text: /● Modo zen/ })).toBeDefined()
   expect(await painel.find({ type: 'Text', text: /● Respostas simples/ })).toBeDefined()
   expect(await painel.find({ type: 'Text', text: /sem palavras técnicas/ })).toBeDefined()
+  await painel.press({ key: 'ajuste:chamada' })
   await painel.select({ key: 'audio:voz', value: 'pt-BR-AntonioNeural' })
 
   const depois = await $.ui.mount({
@@ -294,4 +296,163 @@ test('a faixa do chat mostra a mesma barra em texto, com o tempo que falta', () 
 
   const passou = barraEmTexto(agente, 30 * 60_000, { 'C:/y': [4 * 60_000, 4 * 60_000, 4 * 60_000] })
   expect(passou).toContain('passou da média')
+})
+
+const CAMPANHA = {
+  titulo: 'Black Friday Chile',
+  agora: { estado: 'fazendo', texto: 'Remontando o criativo', detalhe: 'esperando o vídeo do HeyGen', atualizado: '2026-10-26T18:10:00Z' },
+  progresso: { feito: 5, total: 13, rotulo: 'ganchos montados' },
+  caminhos: [
+    {
+      titulo: 'Vídeos do careca',
+      plataforma: 'HeyGen',
+      status: 'andando',
+      resumo: '14 prontos, 1 renderizando',
+      passos: [{ n: '14 ganchos', s: 'ok' }],
+      links: [
+        { t: 'Gancho 1', u: 'https://app.heygen.com/videos/abc' },
+        { t: 'Perigoso', u: 'javascript:alert(1)' },
+      ],
+      custo: '45 créditos',
+    },
+  ],
+  custos: [{ t: 'ElevenLabs', v: 'US$ 3,5' }],
+  pendente: ['Aprovar o 9PM Rebel animado'],
+}
+
+test('lerCampanha aceita o arquivo bom e descarta link que não é https', () => {
+  const c = lerCampanha(JSON.stringify(CAMPANHA))
+  expect(c?.titulo).toBe('Black Friday Chile')
+  expect(c?.caminhos[0]?.status).toBe('andando')
+  expect(c?.caminhos[0]?.links).toEqual([{ t: 'Gancho 1', u: 'https://app.heygen.com/videos/abc' }])
+  expect(c?.pendente).toEqual(['Aprovar o 9PM Rebel animado'])
+  expect(c?.progresso).toEqual({ feito: 5, total: 13, rotulo: 'ganchos montados' })
+})
+
+test('lerCampanha ignora progresso sem total e limita o feito ao total', () => {
+  expect(lerCampanha(JSON.stringify({ progresso: { feito: 3, total: 0 } }))?.progresso).toBeNull()
+  expect(lerCampanha(JSON.stringify({ progresso: { feito: 99, total: 4 } }))?.progresso?.feito).toBe(4)
+})
+
+test('lerCampanha devolve nada para arquivo quebrado e corrige status e estado desconhecidos', () => {
+  expect(lerCampanha('não é json')).toBeNull()
+  expect(lerCampanha('[]')).toBeNull()
+  expect(lerCampanha('{}')?.caminhos).toEqual([])
+  const c = lerCampanha(JSON.stringify({ ...CAMPANHA, agora: { ...CAMPANHA.agora, estado: 'x' }, caminhos: [{ ...CAMPANHA.caminhos[0], status: 'y' }] }))
+  expect(c?.agora.estado).toBe('fazendo')
+  expect(c?.caminhos[0]?.status).toBe('andando')
+})
+
+test('o painel mostra o bloco da campanha quando o arquivo existe', async ($, on) => {
+  mock.store(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: 'C:/Central' }))
+  on('env.get', () => ({ value: undefined }))
+  on('session.usage', () => ({ value: { rateLimits: [] } }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  on('fs.exists', (_, e) => ({ value: /campanha\.json$/.test(e.path) }))
+  on('fs.read', () => ({ value: JSON.stringify(CAMPANHA) }))
+  on('fs.list', () => ({ value: [] }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.register', () => ({ value: { command: 'central' } }))
+
+  await $.session.start({ cwd: 'C:/Central', surface: 'desktop', isInteractive: true })
+  for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+    const painel = await $.ui.mount({ ...PAINEL, surface })
+    expect(await painel.find({ type: 'Text', text: /Black Friday Chile/ })).toBeDefined()
+    expect(await painel.find({ type: 'Text', text: /Remontando o criativo/ })).toBeDefined()
+    expect(await painel.find({ type: 'Text', text: /38%/ })).toBeDefined()
+    expect(await painel.find({ type: 'Text', text: /Vídeos do careca/ })).toBeUndefined()
+    expect(await painel.find({ type: 'Text', text: /Aprovar o 9PM Rebel/ })).toBeUndefined()
+    await painel.unmount()
+  }
+})
+
+test('sem arquivo de campanha, o painel não mostra o bloco', async ($, on) => {
+  mock.store(on)
+  const painel = await $.ui.mount({ ...PAINEL, surface: 'terminal' })
+  expect(await painel.find({ type: 'Text', text: /Black Friday/ })).toBeUndefined()
+  await painel.unmount()
+})
+
+// ---- Ajustes pedidos: "Ao vivo" sob a sala, janela fecha ao terminar bem, chamada oculta ----
+
+const textos = async (painel: { findAll: (q: { type: string }) => Promise<{ text?: string }[]> }) =>
+  (await painel.findAll({ type: 'Text' })).map(t => t.text ?? '')
+
+test('o "Ao vivo" aparece logo abaixo da sala dos bonequinhos', async ($, on) => {
+  mock.store(on)
+  const painel = await $.ui.mount({ ...PAINEL, surface: 'terminal' })
+  const t = await textos(painel)
+  const sala = t.findIndex(x => /^Sala/.test(x))
+  const aoVivo = t.findIndex(x => /^Ao vivo/.test(x))
+  const modelo = t.findIndex(x => /^Modelo/.test(x))
+  expect(sala).toBeGreaterThanOrEqual(0)
+  expect(aoVivo).toBeGreaterThan(sala)
+  expect(aoVivo).toBeLessThan(modelo)
+  await painel.unmount()
+})
+
+test('a chamada de voz começa oculta e o ajuste a liga', async ($, on) => {
+  mock.store(on)
+  const painel = await $.ui.mount({ ...PAINEL, surface: 'terminal' })
+  expect(await painel.find({ type: 'Button', key: 'chamada' })).toBeUndefined()
+  expect(await painel.find({ type: 'Text', text: /○ Chamada de voz/ })).toBeDefined()
+  await painel.press({ key: 'ajuste:chamada' })
+  expect(await painel.find({ type: 'Text', text: /● Chamada de voz/ })).toBeDefined()
+  expect(await painel.find({ type: 'Button', key: 'chamada' })).toBeDefined()
+  await painel.press({ key: 'ajuste:chamada' })
+  expect(await painel.find({ type: 'Button', key: 'chamada' })).toBeUndefined()
+  await painel.unmount()
+})
+
+// Sobe a central com um projeto e um agente de mentira que termina como `saida` manda.
+const subirComAgente = async ($: any, on: any, saida: 'bem' | 'mal') => {
+  mock.store(on)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: 'C:/Central' }))
+  on('env.get', () => ({ value: undefined }))
+  on('session.usage', () => ({ value: { rateLimits: [] } }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('tool.register', () => ({ value: undefined }))
+  on('fs.exists', (_: unknown, e: { path: string }) => ({ value: /central.json$|Projetos$|projeto-a$/.test(e.path) }))
+  on('fs.read', () => ({ value: JSON.stringify({ raiz: 'C:/Projetos' }) }))
+  on('fs.list', () => ({ value: [{ name: 'projeto-a', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }))
+  on('fs.stat', () => ({ value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.notify', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'central' } }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('process.spawn', async function* (_: unknown, e: { argv: string[] }) {
+    if (!e.argv.includes('-p')) return { value: { code: 0, signal: null } }
+    if (saida === 'bem') {
+      yield { stream: 'stdout', text: JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'feito' }) + '\n' }
+    } else {
+      yield { stream: 'stderr', text: 'deu ruim' }
+    }
+    return { value: { code: saida === 'bem' ? 0 : 1, signal: null } }
+  })
+  await $.session.start({ cwd: 'C:/Central', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__central__enviar_para_projeto', projeto: 'projeto-a', pedido: 'faça algo' })
+  await new Promise(r => setTimeout(r, 300))
+}
+
+test('o agente que termina bem some da sala sozinho', async ($, on) => {
+  await subirComAgente($, on, 'bem')
+  const painel = await $.ui.mount({ ...PAINEL, surface: 'terminal' })
+  expect(await painel.find({ type: 'Text', text: /Terminaram/ })).toBeUndefined()
+  expect(await painel.find({ type: 'Text', text: /🙋 projeto-a|✓ .*projeto-a/ })).toBeUndefined()
+  await painel.unmount()
+})
+
+test('o agente que falha continua na tela, em vermelho, dizendo "estou com problemas"', async ($, on) => {
+  await subirComAgente($, on, 'mal')
+  const painel = await $.ui.mount({ ...PAINEL, surface: 'terminal' })
+  const aviso = await painel.find({ type: 'Text', text: /estou com problemas/ })
+  expect(aviso).toBeDefined()
+  await painel.unmount()
 })
