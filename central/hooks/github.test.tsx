@@ -342,7 +342,7 @@ test('a junção sem conflito termina salvando e enviando ao main: o agente prin
   expect(texto).toContain('Este pedido termina essa junção.')
   expect(texto).toContain('Arquivos juntados: src/botao.ts, src/novo.ts.')
   expect(texto).toContain('Salve essas mudanças (commit) e envie ao ramo principal (main) do GitHub, trazendo antes o que houver de mais novo e juntando sem perder nada.')
-  expect(texto).toContain('Se o projeto usa um ramo de teste no fluxo, passe por ele antes e termine no main.')
+  expect(texto).toContain('Se o projeto tem ramo e ambiente de teste no fluxo, a versão de teste vai só ao ramo de teste e para lá: o main só recebe quando a pessoa pede a versão oficial.')
   expect(texto).toContain('se enviar ao main publicar algo que o usuário pediu para segurar, não envie e avise')
   expect(texto).toContain('Vale também quando as instruções do projeto mandam segurar a publicação.')
   // Outra sessão enviando no mesmo projeto: espera, mas nunca mais de 15 minutos.
@@ -374,7 +374,7 @@ test('se a junção do paralelo der conflito, o agente principal junta e ele mes
   expect(texto).toContain('não faça merge nem cherry-pick dessa branch')
   expect(texto).toContain('Depois de juntar, termine a junção:')
   expect(texto).toContain('Salve o que você juntou (commit) e envie ao ramo principal (main) do GitHub, trazendo antes o que houver de mais novo e juntando sem perder nada.')
-  expect(texto).toContain('Se o projeto usa um ramo de teste no fluxo, passe por ele antes e termine no main.')
+  expect(texto).toContain('Se o projeto tem ramo e ambiente de teste no fluxo, a versão de teste vai só ao ramo de teste e para lá: o main só recebe quando a pessoa pede a versão oficial.')
   expect(texto).toContain('Vale também quando as instruções do projeto mandam segurar a publicação.')
   expect(texto).toContain('por no máximo 15 minutos; depois disso, envie assim mesmo')
   expect(texto).toContain('diga o que foi juntado, o que ficou de fora e o que foi enviado')
@@ -478,22 +478,51 @@ test('o pedido ao Claude do projeto manda trazer o GitHub antes e contar o que c
   expect(entrada).toContain('Antes de começar: se esta pasta estiver ligada ao GitHub, traga o que houver de mais novo no ramo atual')
   expect(entrada).toContain('sem perder as mudanças locais e sem desfazer o trabalho de ninguém')
   expect(entrada).toContain('Se aparecer um conflito que não dê para resolver com segurança, pare e avise.')
-  // Ao terminar: salvar e enviar ao main, passando pelo ramo de teste se houver,
+  // Ao terminar: changelog, salvar e enviar ao main (ou só ao ramo de teste, se houver),
   // sem enviar o que o usuário pediu para segurar.
-  expect(entrada).toContain('Ao terminar, se este pedido mudou o projeto: salve as mudanças (commit) e envie ao ramo principal (main) do GitHub, trazendo antes o que houver de mais novo.')
-  expect(entrada).toContain('Se o projeto usa um ramo de teste no fluxo, passe por ele antes e termine no main.')
+  expect(entrada).toContain('Ao terminar, se este pedido mudou o projeto: atualize o changelog (a regra vem logo abaixo), salve as mudanças (commit) e envie ao ramo principal (main) do GitHub, trazendo antes o que houver de mais novo.')
+  expect(entrada).toContain('Se o projeto tem ramo e ambiente de teste no fluxo, a versão de teste vai só ao ramo de teste e para lá: o main só recebe quando a pessoa pede a versão oficial.')
   expect(entrada).toContain('se enviar ao main publicar algo que o usuário pediu para segurar, não envie e avise')
   expect(entrada).toContain('Vale também quando as instruções do projeto mandam segurar a publicação.')
   // Outra sessão enviando: espera no máximo 15 minutos. Sem GitHub, só salva, sem erro.
   expect(entrada).toContain('Nunca espere mais que 15 minutos.')
   expect(entrada).toContain('Se a pasta não tem repositório remoto (não está ligada ao GitHub), só salve (commit) e não tente enviar')
   expect(entrada).toContain('diga também se chegou coisa nova de alguém pelo GitHub')
-  expect(entrada).toContain('se o seu trabalho foi enviado ao main')
+  expect(entrada).toContain('se o seu trabalho foi enviado ao main (ou ao ramo de teste)')
   expect(entrada).toContain('se ficou alguma mudança só neste computador')
   // A ordem: trazer antes, enviar no fim, e o pedido do usuário depois de tudo.
   expect(entrada.indexOf('Antes de começar')).toBeLessThan(entrada.indexOf('Ao terminar'))
   // O pedido do usuário continua no fim, como veio.
   expect(entrada.endsWith('\nmuda o botão de comprar')).toBe(true)
+})
+
+// O padrão de changelog do time (29/10/2026): a habilidade vai junto com o mod,
+// mas o mod só roda na central; o pedido leva a regra e o caminho da habilidade.
+const REGRA_DO_CHANGELOG = 'Changelog: todo pedido que muda o projeto entra NA HORA no changelog dele (o CHANGELOG.md da raiz), na versão 🧪 Teste que estiver aberta'
+const conferirChangelog = (entrada: string) => {
+  expect(entrada).toContain(REGRA_DO_CHANGELOG)
+  expect(entrada).toContain('A versão só vira ✅ Oficial quando a pessoa pedir ("versão oficial", "finalizei", "pode oficializar"), e aí ganha a marcação vX.Y.Z no GitHub.')
+  expect(entrada).toMatch(/leia e siga as regras completas em \S+\/skills\/changelog\/SKILL\.md\./)
+  expect(entrada).toContain('Na resposta, diga em que versão o ajuste entrou.')
+  // A regra vem antes do pedido, que continua no fim, como veio.
+  expect(entrada.indexOf(REGRA_DO_CHANGELOG)).toBeLessThan(entrada.indexOf('\nPedido:\n'))
+}
+
+test('todo pedido ao Claude do projeto leva a regra do changelog e onde está a habilidade', async ($, on) => {
+  const { relogio, agentes } = await iniciarCentral($, on, {}, 'ok')
+  await pedidoMaisParalelo($, relogio)
+  expect(agentes).toHaveLength(3)
+  // O pedido comum: o changelog entra antes de salvar e enviar.
+  const comum = agentes[0]?.input ?? ''
+  conferirChangelog(comum)
+  expect(comum).toContain('atualize o changelog (a regra vem logo abaixo), salve as mudanças (commit)')
+  // O paralelo, na cópia: atualiza o changelog, mas não salva nem envia.
+  const paralelo = agentes[1]?.input ?? ''
+  conferirChangelog(paralelo)
+  expect(paralelo).toContain('Não faça commit')
+  expect(paralelo).not.toContain('atualize o changelog (a regra vem logo abaixo), salve as mudanças')
+  // O envio ao main depois da junção também leva a regra (ele confere o changelog juntado).
+  conferirChangelog(agentes[2]?.input ?? '')
 })
 
 test('toda mensagem do usuário leva a regra de gestor da central', async ($, on) => {

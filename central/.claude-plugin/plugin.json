@@ -1,6 +1,6 @@
 {
   "name": "central",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Central de projetos: manda pedidos para o Claude de cada projeto, mostra o uso restante do plano e sugere o modelo mais barato que resolve.",
   "author": { "name": "Grupo Chegou" },
   "types": "./types/index.d.ts"

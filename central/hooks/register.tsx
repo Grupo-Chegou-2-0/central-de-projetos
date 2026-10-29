@@ -435,15 +435,30 @@ const REGRAS_DO_ENVIO = [
   'Se a pasta não tem repositório remoto (não está ligada ao GitHub), só salve (commit) e não tente enviar: isso não é erro, só diga na resposta.',
 ]
 
+// O projeto com ramo e ambiente de teste (decisão de 29/10/2026,
+// junto com o padrão de changelog): a versão de teste vai só ao ramo de teste;
+// o main só recebe a versão oficial.
+const RAMO_DE_TESTE =
+  'Se o projeto tem ramo e ambiente de teste no fluxo, a versão de teste vai só ao ramo de teste e para lá: o main só recebe quando a pessoa pede a versão oficial.'
+
 // Antes de trabalhar, o Claude do projeto traz o que o time mandou ao GitHub;
-// ao terminar, o que ele mudou vai salvo e enviado ao ramo principal (main).
+// ao terminar, o que ele mudou entra no changelog e vai salvo e enviado ao
+// ramo principal (main), ou ao ramo de teste, no projeto que tem um.
 // Vale para todo pedido que a central entrega, para quem usa o mod.
 const ATUALIZAR_ANTES = [
   'Antes de começar: se esta pasta estiver ligada ao GitHub, traga o que houver de mais novo no ramo atual, sem perder as mudanças locais e sem desfazer o trabalho de ninguém (nada de reset, de forçar envio ou de descartar arquivos). Se aparecer um conflito que não dê para resolver com segurança, pare e avise.',
-  `Ao terminar, se este pedido mudou o projeto: salve as mudanças (commit) e envie ao ramo principal (main) do GitHub, trazendo antes o que houver de mais novo. Se o projeto usa um ramo de teste no fluxo, passe por ele antes e termine no main. ${SEGURAR_O_ENVIO}`,
+  `Ao terminar, se este pedido mudou o projeto: atualize o changelog (a regra vem logo abaixo), salve as mudanças (commit) e envie ao ramo principal (main) do GitHub, trazendo antes o que houver de mais novo. ${RAMO_DE_TESTE} ${SEGURAR_O_ENVIO}`,
   ...REGRAS_DO_ENVIO,
-  'Na resposta, diga também se chegou coisa nova de alguém pelo GitHub (de quem), se o seu trabalho foi enviado ao main e se ficou alguma mudança só neste computador, sem enviar ao GitHub.',
+  'Na resposta, diga também se chegou coisa nova de alguém pelo GitHub (de quem), se o seu trabalho foi enviado ao main (ou ao ramo de teste) e se ficou alguma mudança só neste computador, sem enviar ao GitHub.',
 ]
+
+// O padrão de changelog do time (decisão de 29/10/2026): todo
+// pedido que muda o projeto entra no changelog dele como versão de teste, e a
+// oficial só sai quando a pessoa pede. As regras inteiras ficam na habilidade
+// do mod (skills/changelog). O mod só roda na central, então a habilidade não
+// aparece sozinha nas conversas dos projetos: o pedido leva o caminho dela.
+const regraDoChangelog = (arquivo: string) =>
+  `Changelog: todo pedido que muda o projeto entra NA HORA no changelog dele (o CHANGELOG.md da raiz), na versão 🧪 Teste que estiver aberta (ou numa nova, se não houver), em linguagem simples, sem termo técnico. A versão só vira ✅ Oficial quando a pessoa pedir ("versão oficial", "finalizei", "pode oficializar"), e aí ganha a marcação vX.Y.Z no GitHub. Antes de mexer no changelog, leia e siga as regras completas em ${arquivo}. Na resposta, diga em que versão o ajuste entrou.`
 
 // Como a junção do trabalho paralelo termina: salvando e enviando ao main o
 // que foi juntado (ou, sem GitHub, só salvando).
@@ -451,7 +466,7 @@ const fimDaJuncao = (oQue: string, isSemRemoto: boolean) =>
   isSemRemoto
     ? [`Salve ${oQue} (commit). Esta pasta não tem repositório remoto (não está ligada ao GitHub): não tente enviar; isso não é erro.`]
     : [
-        `Salve ${oQue} (commit) e envie ao ramo principal (main) do GitHub, trazendo antes o que houver de mais novo e juntando sem perder nada. Se o projeto usa um ramo de teste no fluxo, passe por ele antes e termine no main.`,
+        `Salve ${oQue} (commit) e envie ao ramo principal (main) do GitHub, trazendo antes o que houver de mais novo e juntando sem perder nada. ${RAMO_DE_TESTE}`,
         SEGURAR_O_ENVIO,
         REGRAS_DO_ENVIO[0] ?? '',
       ]
@@ -505,14 +520,15 @@ const finalDoPrefacio = (antesDoFim: string[] = []) => [
 // `isAtualizar`: um pedido de verdade (da ferramenta ou de um cartão), que traz
 // o GitHub antes; a junção que a própria central pede não traz.
 // `doGitHub`: a linha do que a central trouxe (ou não) do GitHub antes de o pedido começar.
-const prefacio = (isAtualizar: boolean, doGitHub = '') =>
+// `changelog`: onde fica a habilidade do changelog, no computador de quem usa o mod.
+const prefacio = (isAtualizar: boolean, doGitHub: string, changelog: string) =>
   [
     '[Pedido enviado pela Central de Projetos]',
     ...(doGitHub ? [doGitHub] : []),
-    ...finalDoPrefacio(isAtualizar ? ATUALIZAR_ANTES : []),
+    ...finalDoPrefacio([...(isAtualizar ? ATUALIZAR_ANTES : []), regraDoChangelog(changelog)]),
   ].join('\n')
 
-const prefacioParalelo = (copia: string, pasta: string, doGitHub = '') =>
+const prefacioParalelo = (copia: string, pasta: string, doGitHub: string, changelog: string) =>
   [
     '[Pedido enviado pela Central de Projetos, para um agente paralelo]',
     ...(doGitHub ? [doGitHub] : []),
@@ -521,14 +537,14 @@ const prefacioParalelo = (copia: string, pasta: string, doGitHub = '') =>
     `Mexa só nos arquivos desta pasta. Não mexa na pasta original do projeto (${pasta}).`,
     'As pastas ignoradas pelo controle de versão (dependências instaladas, dados locais) não foram copiadas.',
     'Não faça commit: quando você terminar, a central junta suas mudanças ao projeto.',
-    ...finalDoPrefacio([NAO_ATUALIZAR_NA_COPIA]),
+    ...finalDoPrefacio([NAO_ATUALIZAR_NA_COPIA, regraDoChangelog(changelog)]),
   ].join('\n')
 
 // O paralelo de um projeto sem git que tem repositórios dentro: a cópia é uma
 // pasta montada, com as instruções do projeto e uma cópia de cada repositório.
 // `copiados`: os repositórios copiados (caminho a partir do projeto);
 // `faltaram`: os que não deu para copiar.
-const prefacioParaleloMontado = (copia: string, pasta: string, copiados: string[], faltaram: string[]) =>
+const prefacioParaleloMontado = (copia: string, pasta: string, copiados: string[], faltaram: string[], changelog: string) =>
   [
     '[Pedido enviado pela Central de Projetos, para um agente paralelo]',
     'Outro agente está trabalhando neste projeto agora. Você está numa cópia separada do projeto, criada só para este pedido:',
@@ -539,7 +555,7 @@ const prefacioParaleloMontado = (copia: string, pasta: string, copiados: string[
     'Mexa só nos arquivos das cópias dos repositórios: o que ficar fora delas não volta ao projeto.',
     'As pastas ignoradas pelo controle de versão (dependências instaladas, dados locais) não foram copiadas.',
     'Não faça commit em nenhum deles: quando você terminar, a central junta suas mudanças ao projeto.',
-    ...finalDoPrefacio([NAO_ATUALIZAR_NA_COPIA]),
+    ...finalDoPrefacio([NAO_ATUALIZAR_NA_COPIA, regraDoChangelog(changelog)]),
   ].join('\n')
 
 const SISTEMA_SUGESTAO = `Você escolhe o modelo mais barato do Claude que resolve BEM um pedido feito ao Claude Code.
@@ -1154,6 +1170,8 @@ export const register: Register = on => {
     // arquivo. Recarregar a central fecha só o acompanhamento: o agente segue
     // trabalhando, e a central nova volta a acompanhá-lo pela ficha guardada.
     const SCRIPT_DO_AGENTE = `${$.plugin.root.replaceAll('\\', '/')}/scripts/agente.py`
+    // A habilidade do changelog, que vai junto com o mod: o pedido diz ao Claude do projeto onde ela está.
+    const HABILIDADE_DO_CHANGELOG = `${$.plugin.root.replaceAll('\\', '/')}/skills/changelog/SKILL.md`
     const PASTA_DOS_AGENTES = `${local}/CentralDeProjetos/agentes`
     const ambienteDoScript = { PYTHONIOENCODING: 'utf-8' }
     const pastaDoAgente = (id: string) => `${PASTA_DOS_AGENTES}/${id}`
@@ -1466,7 +1484,7 @@ export const register: Register = on => {
             ficha.comeco = {
               cwd: trabalho.pasta,
               argv,
-              entrada: `${prefacio(item.isAtualizar === true, linhaDaAtualizacao(atualizacao))}\n${item.pedido}`,
+              entrada: `${prefacio(item.isAtualizar === true, linhaDaAtualizacao(atualizacao), HABILIDADE_DO_CHANGELOG)}\n${item.pedido}`,
             }
           }
           direto = await comecar(ficha)
@@ -1574,7 +1592,7 @@ export const register: Register = on => {
               ficha.comeco = {
                 cwd: montada,
                 argv,
-                entrada: `${prefacioParaleloMontado(montada, trabalho.pasta, copiados, faltaram)}\n${item.pedido}`,
+                entrada: `${prefacioParaleloMontado(montada, trabalho.pasta, copiados, faltaram, HABILIDADE_DO_CHANGELOG)}\n${item.pedido}`,
               }
             } else if (isSemGit) {
               // Sem controle de versão não dá para fazer a cópia: espera na fila,
@@ -1639,7 +1657,7 @@ export const register: Register = on => {
               ficha.comeco = {
                 cwd: copia,
                 argv,
-                entrada: `${prefacioParalelo(copia, trabalho.pasta, linhaDaAtualizacao(atualizacao))}\n${item.pedido}`,
+                entrada: `${prefacioParalelo(copia, trabalho.pasta, linhaDaAtualizacao(atualizacao), HABILIDADE_DO_CHANGELOG)}\n${item.pedido}`,
               }
             }
           }
